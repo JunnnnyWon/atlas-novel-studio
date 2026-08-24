@@ -1,0 +1,508 @@
+// Orchestration: try the LLM, validate + map its JSON into real typed state,
+// and fall back to the deterministic engine only when needed.
+//
+// This is the core fix for audit finding A1: the model's output IS the result
+// (not a discarded cosmetic note). `fallback: true` is surfaced honestly to the UI.
+
+import { callLlm, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRO_MODEL, extractJson, hasLlm } from "./llm";
+import {
+  classifyCanonSentence,
+  contextFallback,
+  extractFallback,
+  genesisFallback,
+  inferGenre,
+  isAcceptableExtractCandidate,
+  reviewFallback,
+  type GenesisResult,
+} from "./engine";
+import { sanitizeCanonTitle } from "./canon-title";
+import {
+  contextMessages,
+  extractMessages,
+  genesisMessages,
+  manuscriptOverviewMessages,
+  manuscriptAssistMessages,
+  reviewMessages,
+} from "./prompts";
+import { retrieveHybrid, type RetrievalMode } from "./retrieval";
+import { newId } from "./store";
+import type {
+  CanonCandidate,
+  CanonKind,
+  ContextCitation,
+  ManuscriptAssistAction,
+  ManuscriptAssistResult,
+  OverviewSuggestion,
+  Project,
+  ReviewCategory,
+  ReviewIssue,
+  ReviewSeverity,
+  Source,
+} from "./types";
+
+const VALID_KINDS: CanonKind[] = [
+  "character",
+  "setting",
+  "event",
+  "relationship",
+  "foreshadowing",
+  "knowledge",
+];
+const VALID_SEVERITY: ReviewSeverity[] = ["critical", "warning", "info"];
+const VALID_CATEGORY: ReviewCategory[] = [
+  "continuity",
+  "knowledge",
+  "style",
+  "unsupported",
+  "relationship",
+];
+
+function clamp01(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(1, Math.max(0, n));
+}
+
+function asStringArray(value: unknown, limit = 8): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, limit);
+}
+
+// --- Genesis -----------------------------------------------------------------
+
+export type GenesisRun = { result: GenesisResult; provider: "deepseek" | "local"; fallback: boolean };
+
+export async function runGenesis(topic: string): Promise<GenesisRun> {
+  const fallback = () => ({ result: genesisFallback(topic), provider: "local" as const, fallback: true });
+  if (!hasLlm()) return fallback();
+
+  const res = await callLlm(genesisMessages(topic), { json: true, temperature: 0.6, maxTokens: 1400 });
+  if (!res.ok) return fallback();
+  const parsed = extractJson<Partial<GenesisResult>>(res.content);
+  if (!parsed || typeof parsed.logline !== "string") return fallback();
+
+  const base = genesisFallback(topic);
+  const characters = Array.isArray(parsed.characters)
+    ? parsed.characters
+        .filter((c) => c && typeof c.name === "string")
+        .map((c) => ({ name: c.name, role: c.role || "인물", note: c.note || "" }))
+        .slice(0, 4)
+    : base.characters;
+  const episodeSeeds = Array.isArray(parsed.episodeSeeds)
+    ? parsed.episodeSeeds
+        .filter((e) => e && typeof e.title === "string")
+        .map((e, i) => ({ no: typeof e.no === "number" ? e.no : i + 1, title: e.title, beat: e.beat || "" }))
+        .slice(0, 6)
+    : base.episodeSeeds;
+
+  return {
+    result: {
+      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : base.title,
+      genre: typeof parsed.genre === "string" && parsed.genre.trim() ? parsed.genre.trim() : inferGenre(topic),
+      logline: parsed.logline.trim(),
+      premise: typeof parsed.premise === "string" ? parsed.premise.trim() : base.premise,
+      toneTags: asStringArray(parsed.toneTags, 6).length ? asStringArray(parsed.toneTags, 6) : base.toneTags,
+      characters: characters.length ? characters : base.characters,
+      episodeSeeds: episodeSeeds.length ? episodeSeeds : base.episodeSeeds,
+    },
+    provider: "deepseek",
+    fallback: false,
+  };
+}
+
+export type OverviewSuggestionRun =
+  | { ok: true; suggestion: OverviewSuggestion }
+  | { ok: false; reason: string };
+
+export async function runManuscriptOverview(project: Project): Promise<OverviewSuggestionRun> {
+  if (!hasLlm()) return { ok: false, reason: "AI 개요 도우미가 연결되지 않았습니다." };
+  if (project.manuscripts.every((chapter) => chapter.content.trim().length < 10)) {
+    return { ok: false, reason: "개요를 제안할 원고가 충분하지 않습니다." };
+  }
+  const response = await callLlm(manuscriptOverviewMessages(project), {
+    json: true,
+    temperature: 0.25,
+    maxTokens: 2400,
+    model: DEEPSEEK_PRO_MODEL,
+    thinking: "enabled",
+  });
+  if (!response.ok) return { ok: false, reason: "AI 개요 제안 요청에 실패했습니다." };
+  const parsed = extractJson<Record<string, unknown>>(response.content);
+  if (!parsed || typeof parsed.logline !== "string" || typeof parsed.premise !== "string") {
+    return { ok: false, reason: "AI 개요 응답을 안전하게 읽지 못했습니다." };
+  }
+  const chapterByNumber = project.manuscripts.slice().sort((a, b) => a.order - b.order);
+  const characters = Array.isArray(parsed.characters)
+    ? parsed.characters.filter((value) => value && typeof value === "object").map((value) => {
+        const candidate = value as Record<string, unknown>;
+        return {
+          name: typeof candidate.name === "string" ? candidate.name.trim().slice(0, 40) : "인물",
+          role: typeof candidate.role === "string" ? candidate.role.trim().slice(0, 60) : "역할 미확정",
+          note: typeof candidate.note === "string" ? candidate.note.trim().slice(0, 180) : "",
+        };
+      }).filter((value) => value.name).slice(0, 12)
+    : [];
+  const episodeSeeds = Array.isArray(parsed.episodeSeeds)
+    ? parsed.episodeSeeds.filter((value) => value && typeof value === "object").map((value, index) => {
+        const candidate = value as Record<string, unknown>;
+        const chapter = chapterByNumber[index];
+        return {
+          no: index + 1,
+          title: typeof candidate.title === "string" && candidate.title.trim()
+            ? candidate.title.trim().slice(0, 80)
+            : chapter?.title || `${index + 1}화`,
+          beat: typeof candidate.beat === "string" ? candidate.beat.trim().slice(0, 260) : "",
+        };
+      }).slice(0, chapterByNumber.length)
+    : [];
+  return {
+    ok: true,
+    suggestion: {
+      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim().slice(0, 120) : project.title,
+      genre: typeof parsed.genre === "string" && parsed.genre.trim() ? parsed.genre.trim().slice(0, 80) : project.genre,
+      logline: parsed.logline.trim().slice(0, 300),
+      premise: parsed.premise.trim().slice(0, 800),
+      toneTags: asStringArray(parsed.toneTags, 6),
+      characters,
+      episodeSeeds,
+      sourceChapters: chapterByNumber.map((chapter) => ({ chapterId: chapter.id, version: chapter.version })),
+      provider: "deepseek",
+      generatedAt: Date.now(),
+    },
+  };
+}
+
+// --- Extract -----------------------------------------------------------------
+
+export type ExtractRun = {
+  candidates: CanonCandidate[];
+  provider: "deepseek" | "local";
+  fallback: boolean;
+  fallbackReason?: string;
+};
+
+// Window spans by character budget so a long source never overflows the model
+// context (which would error → silent regex fallback). Bounded to keep cost sane.
+const EXTRACT_CHUNK_CHARS = 6000;
+const EXTRACT_MAX_CHUNKS = 100;
+const EXTRACT_CONCURRENCY = 4;
+const EXTRACT_TIMEOUT_MS = 35_000;
+
+function candidateMatchesEvidenceKind(
+  kind: CanonKind,
+  evidence: string[],
+  sourceSpans: Map<string, Source["spans"][number]>,
+) {
+  return evidence.some((id) => classifyCanonSentence(sourceSpans.get(id)?.text || "") === kind);
+}
+
+function windowSpans(spans: Source["spans"], maxChars = EXTRACT_CHUNK_CHARS, maxWindows = EXTRACT_MAX_CHUNKS) {
+  const windows: Source["spans"][] = [];
+  let cur: Source["spans"] = [];
+  let len = 0;
+  for (const sp of spans) {
+    if (cur.length > 0 && len + sp.text.length > maxChars) {
+      windows.push(cur);
+      cur = [];
+      len = 0;
+      if (windows.length >= maxWindows) return windows;
+    }
+    cur.push(sp);
+    len += sp.text.length;
+  }
+  if (cur.length > 0 && windows.length < maxWindows) windows.push(cur);
+  return windows;
+}
+
+async function mapConcurrent<T, R>(items: T[], concurrency: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await work(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export async function runExtract(project: Project, source: Source): Promise<ExtractRun> {
+  const startOrdinal = project.candidates.length;
+  const fallback = (fallbackReason: string): ExtractRun => ({
+    candidates: extractFallback(project, source.id, startOrdinal),
+    provider: "local",
+    fallback: true,
+    fallbackReason,
+  });
+  if (source.spans.length === 0) {
+    return { candidates: [], provider: hasLlm() ? "deepseek" : "local", fallback: !hasLlm(),
+      ...(!hasLlm() ? { fallbackReason: "no-api-key" } : {}) };
+  }
+  if (!hasLlm()) return fallback("no-api-key");
+
+  const spanIds = new Set(source.spans.map((s) => s.id));
+  const sourceSpans = new Map(source.spans.map((span) => [span.id, span]));
+  const windows = windowSpans(source.spans);
+  const now = Date.now();
+  const windowResults = await mapConcurrent(windows, EXTRACT_CONCURRENCY, async (win) => {
+    const response = await callLlm(
+      extractMessages(source.label, win.map((s) => ({ id: s.id, text: s.text }))),
+      { json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS,
+        model: DEEPSEEK_FLASH_MODEL, thinking: "disabled" }
+    );
+    if (!response.ok) return { rows: null, reason: response.reason };
+    const parsed = extractJson<{ candidates?: unknown[] }>(response.content);
+    return parsed && Array.isArray(parsed.candidates)
+      ? { rows: parsed.candidates, reason: null }
+      : { rows: null, reason: "invalid-json-or-candidates" };
+  });
+  const collected: CanonCandidate[] = [];
+  const successfulWindows = windowResults.filter((result) => result.rows !== null);
+  const failedReasons = windowResults
+    .map((result) => result.reason)
+    .filter((reason): reason is string => Boolean(reason));
+
+  for (const result of windowResults) {
+    if (!result.rows) continue;
+    for (const raw of result.rows) {
+      if (!raw || typeof raw !== "object") continue;
+      const c = raw as Record<string, unknown>;
+      if (!VALID_KINDS.includes(c.kind as CanonKind)) continue;
+      const kind = c.kind as CanonKind;
+      const statement = typeof c.statement === "string" ? c.statement.trim() : "";
+      if (statement.length < 3) continue;
+      const evidence = asStringArray(c.evidence, 6).filter((id) => spanIds.has(id));
+      if (evidence.length === 0 || !candidateMatchesEvidenceKind(kind, evidence, sourceSpans)) continue;
+      const title = sanitizeCanonTitle(typeof c.title === "string" ? c.title : "", statement);
+      if (!isAcceptableExtractCandidate({ kind, title, statement })) continue;
+      collected.push({
+        id: newId("cand"),
+        kind,
+        title,
+        statement: statement.slice(0, 220),
+        detail: typeof c.detail === "string" && c.detail.trim() ? c.detail.trim().slice(0, 300) : undefined,
+        tags: asStringArray(c.tags, 5),
+        confidence: clamp01(c.confidence, 0.7),
+        confidenceSource: "deepseek",
+        evidence,
+        status: "pending",
+        origin: "deepseek",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
+  // No window succeeded → deterministic fallback. Some succeeded but empty → keep empty (not an error).
+  if (successfulWindows.length === 0) {
+    const reason = failedReasons.join(",").slice(0, 500) || "all-windows-failed";
+    console.warn("[atlas2.extract] local fallback", {
+      model: DEEPSEEK_FLASH_MODEL,
+      reason,
+      windows: windows.length,
+      successfulWindows: 0,
+    });
+    return fallback(reason);
+  }
+  if (failedReasons.length > 0) {
+    console.warn("[atlas2.extract] partial model response", {
+      model: DEEPSEEK_FLASH_MODEL,
+      failedWindows: failedReasons.length,
+      successfulWindows: successfulWindows.length,
+      windows: windows.length,
+      reasons: failedReasons.join(",").slice(0, 500),
+    });
+  }
+
+  // Merge duplicates across windows (same kind + near-identical statement), cap 25.
+  const seen = new Set<string>();
+  const candidates: CanonCandidate[] = [];
+  for (const c of collected) {
+    const key = `${c.kind}|${c.statement.slice(0, 50).replace(/\s+/g, "")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(c);
+    if (candidates.length >= 250) break;
+  }
+  return { candidates, provider: "deepseek", fallback: false };
+}
+
+// --- Context Q&A -------------------------------------------------------------
+
+export type ContextRun = {
+  answer: string;
+  citations: ContextCitation[];
+  uncertainty?: string;
+  provider: "deepseek" | "local";
+  fallback: boolean;
+  retrievalMode: RetrievalMode;
+};
+
+export async function runContext(project: Project, question: string): Promise<ContextRun> {
+  const { canonHits, spanHits, mode } = await retrieveHybrid(project, question, 8, 8);
+  const canonById = new Map(canonHits.map((h) => [h.canon.id, h.canon]));
+  const spanById = new Map(spanHits.map((h) => [h.span.id, h.span]));
+
+  const fallback = (): ContextRun => {
+    const f = contextFallback(canonHits, spanHits);
+    return { ...f, provider: "local", fallback: true, retrievalMode: mode };
+  };
+  if (!hasLlm()) return fallback();
+
+  const res = await callLlm(contextMessages(question, canonHits, spanHits), {
+    json: true,
+    temperature: 0.3,
+    maxTokens: 1400,
+  });
+  if (!res.ok) return fallback();
+  const parsed = extractJson<{ answer?: string; citations?: unknown[]; uncertainty?: string }>(res.content);
+  if (!parsed || typeof parsed.answer !== "string" || parsed.answer.trim().length < 2) return fallback();
+
+  const citations: ContextCitation[] = [];
+  if (Array.isArray(parsed.citations)) {
+    for (const raw of parsed.citations) {
+      if (!raw || typeof raw !== "object") continue;
+      const c = raw as Record<string, unknown>;
+      const id = typeof c.id === "string" ? c.id : "";
+      const canon = canonById.get(id);
+      if (canon) {
+        citations.push({ ref: `canon·${canon.kind}`, kind: "canon", id: canon.id, text: canon.statement });
+        continue;
+      }
+      const span = spanById.get(id);
+      if (span) citations.push({ ref: span.id, kind: "source", id: span.id, text: span.text });
+    }
+  }
+  return {
+    answer: parsed.answer.trim(),
+    citations,
+    uncertainty: typeof parsed.uncertainty === "string" && parsed.uncertainty.trim() ? parsed.uncertainty.trim() : undefined,
+    provider: "deepseek",
+    fallback: false,
+    retrievalMode: mode,
+  };
+}
+
+// --- Review ------------------------------------------------------------------
+
+export type ReviewRun = {
+  issues: ReviewIssue[];
+  summary: string;
+  provider: "deepseek" | "local";
+  fallback: boolean;
+};
+
+export async function runReview(project: Project, draftLabel: string, draft: string): Promise<ReviewRun> {
+  const fallback = (): ReviewRun => {
+    const f = reviewFallback(project, draftLabel, draft);
+    return { ...f, provider: "local", fallback: true };
+  };
+  if (!hasLlm() || draft.trim().length < 10) return fallback();
+
+  const approvedIds = new Set(project.candidates.filter((c) => c.status === "approved").map((c) => c.id));
+  const res = await callLlm(reviewMessages(project, draftLabel, draft), {
+    json: true,
+    temperature: 0.2,
+    maxTokens: 3200,
+    model: DEEPSEEK_PRO_MODEL,
+    thinking: "enabled",
+  });
+  if (!res.ok) return fallback();
+  const parsed = extractJson<{ summary?: string; issues?: unknown[] }>(res.content);
+  if (!parsed || !Array.isArray(parsed.issues)) return fallback();
+
+  const issues: ReviewIssue[] = [];
+  for (const raw of parsed.issues) {
+    if (!raw || typeof raw !== "object") continue;
+    const i = raw as Record<string, unknown>;
+    const title = typeof i.title === "string" ? i.title.trim() : "";
+    const detail = typeof i.detail === "string" ? i.detail.trim() : "";
+    if (!title && !detail) continue;
+    issues.push({
+      id: newId("iss"),
+      severity: VALID_SEVERITY.includes(i.severity as ReviewSeverity) ? (i.severity as ReviewSeverity) : "info",
+      category: VALID_CATEGORY.includes(i.category as ReviewCategory) ? (i.category as ReviewCategory) : "continuity",
+      title: title || "검수 항목",
+      detail,
+      excerpt: typeof i.excerpt === "string" && i.excerpt.trim() ? i.excerpt.trim().slice(0, 240) : undefined,
+      evidence: asStringArray(i.evidence, 4).filter((id) => approvedIds.has(id)),
+      suggestion: typeof i.suggestion === "string" && i.suggestion.trim() ? i.suggestion.trim() : undefined,
+    });
+  }
+  const summary =
+    typeof parsed.summary === "string" && parsed.summary.trim()
+      ? parsed.summary.trim()
+      : `${issues.length}건의 검수 항목을 찾았습니다.`;
+  return { issues, summary, provider: "deepseek", fallback: false };
+}
+
+// --- Selection-based manuscript assistance ---------------------------------
+
+export async function runManuscriptAssist(input: {
+  project: Project;
+  action: ManuscriptAssistAction;
+  selectedText: string;
+  before: string;
+  after: string;
+}): Promise<ManuscriptAssistResult> {
+  const canonById = new Map(
+    input.project.candidates.filter((candidate) => candidate.status === "approved").map((candidate) => [candidate.id, candidate])
+  );
+  const unavailable = (diagnosis: string): ManuscriptAssistResult => ({
+    action: input.action,
+    diagnosis,
+    alternatives: [],
+    canonEvidence: [],
+    provider: "local",
+    available: false,
+  });
+
+  if (!hasLlm()) {
+    if (input.action !== "canon-check") {
+      return unavailable("AI 편집 도우미가 연결되지 않아 문장 대안을 만들 수 없습니다.");
+    }
+    const local = reviewFallback(input.project, "선택 문장", input.selectedText);
+    return {
+      action: input.action,
+      diagnosis: local.issues.length
+        ? local.issues.map((issue) => `${issue.title}: ${issue.detail}`).join("\n")
+        : "로컬 규칙에서 확인되는 설정 충돌이 없습니다.",
+      alternatives: [],
+      canonEvidence: local.issues
+        .flatMap((issue) => issue.evidence)
+        .filter((id, index, ids) => ids.indexOf(id) === index)
+        .map((id) => canonById.get(id))
+        .filter((candidate): candidate is CanonCandidate => Boolean(candidate))
+        .map((candidate) => ({ id: candidate.id, statement: candidate.statement })),
+      provider: "local",
+      available: true,
+    };
+  }
+
+  const response = await callLlm(manuscriptAssistMessages(input), {
+    json: true,
+    temperature: 0.35,
+    maxTokens: 1200,
+  });
+  if (!response.ok) return unavailable("AI 편집 요청에 실패했습니다. 원문은 변경되지 않았습니다.");
+  const parsed = extractJson<{ diagnosis?: string; alternatives?: unknown[]; canonEvidence?: unknown[] }>(response.content);
+  if (!parsed || typeof parsed.diagnosis !== "string") {
+    return unavailable("AI 응답을 안전하게 읽지 못했습니다. 원문은 변경되지 않았습니다.");
+  }
+  const alternatives = asStringArray(parsed.alternatives, 3)
+    .map((value) => value.trim())
+    .filter((value, index, values) => value && value !== input.selectedText && values.indexOf(value) === index);
+  const canonEvidence = asStringArray(parsed.canonEvidence, 6)
+    .map((id) => canonById.get(id))
+    .filter((candidate): candidate is CanonCandidate => Boolean(candidate))
+    .map((candidate) => ({ id: candidate.id, statement: candidate.statement }));
+  return {
+    action: input.action,
+    diagnosis: parsed.diagnosis.trim(),
+    alternatives,
+    canonEvidence,
+    provider: "deepseek",
+    available: true,
+  };
+}

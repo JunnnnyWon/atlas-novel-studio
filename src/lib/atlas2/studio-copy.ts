@@ -1,0 +1,49 @@
+import type { CandidateStatus } from "./types";
+
+export const CANDIDATE_STATUS_LABEL: Record<CandidateStatus, string> = {
+  pending: "확인 대기",
+  approved: "확인됨",
+  rejected: "아님",
+  superseded: "대체됨",
+};
+
+export const CANDIDATE_ACTION = {
+  approve: "맞아요",
+  reject: "아니에요",
+  edit: "수정",
+} as const;
+
+export const PENDING_INBOX_LABEL = "새로 찾은 설정";
+
+export function candidateStatusLabel(status: CandidateStatus): string {
+  return CANDIDATE_STATUS_LABEL[status];
+}
+
+export function pendingCanonCount(candidates: Array<{ status: string }>): number {
+  return candidates.filter((candidate) => candidate.status === "pending").length;
+}
+
+export const DEFAULT_CHAPTER_TITLE = "1화";
+export const STUDIO_THEME_KEY = "atlas-studio-theme";
+export const STUDIO_TIP_KEY = "atlas-studio-tip-seen";
+
+export type StudioTheme = "light" | "dark";
+
+export function parseStudioTheme(value: string | null | undefined): StudioTheme {
+  return value === "dark" ? "dark" : "light";
+}
+
+export function applyStudioTheme(theme: StudioTheme) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.theme = theme;
+}
+
+export function chapterDeleteConfirmMessage(title: string) {
+  return `"${title}" 회차를 삭제할까요? 분석본과 확인한 설정은 근거 보존을 위해 남습니다.`;
+}
+
+export function nextChapterIdAfterDelete(chapterIds: string[], deletedId: string): string | null {
+  const index = chapterIds.indexOf(deletedId);
+  if (index < 0) return chapterIds[0] ?? null;
+  return chapterIds[index + 1] ?? chapterIds[index - 1] ?? null;
+}

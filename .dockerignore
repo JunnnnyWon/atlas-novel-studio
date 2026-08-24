@@ -1,0 +1,12 @@
+.next
+.playwright-cli
+coverage
+data
+dist
+env
+.env.oracle
+backups
+ignored.json
+node_modules
+undefined
+*.log

@@ -1,0 +1,21 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$ATLAS_SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		-Server
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+	}
+
+	reverse_proxy atlas-app:3000
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -1,0 +1,55 @@
+# 아틀라스 프로토타입 (atlas2)
+
+감사(audit)에서 드러난 결함을 구조적으로 고친 **실제 동작하는** 재구축 버전입니다.
+기존 `atlas-service`의 Next.js 인프라만 재사용하고, 프론트와 AI 코어는 새로 작성했습니다.
+
+## 실행
+
+```bash
+cd atlas-service
+npm run dev            # http://localhost:3000
+# 또는 프로덕션
+npm run build && npx next start -p 3100
+```
+
+대량 파일 가져오기는 별도 워커가 필요합니다.
+
+```bash
+npm run atlas2:import-worker:run
+```
+
+- DeepSeek 키는 `atlas-service/env`의 `DEEPSEEK_API_KEY`를 자동으로 읽습니다(별도 `.env.local` 불필요). 기본 모델은 `deepseek-v4-flash`이며 전체 초안 검수처럼 난도가 높은 작업은 `deepseek-v4-pro`를 사용합니다.
+- 키가 없거나 호출 실패 시 **장르 중립 결정론 폴백**으로 자동 전환되고, UI에 `간편 모드` 배지가 표시됩니다.
+- 작품 데이터는 Postgres(`DATABASE_URL`)가 있으면 테이블에 저장하고, 없으면 `atlas-service/.atlas-data/*.json`에 둡니다. 가져오기 원본 파일은 객체 저장소 또는 `.atlas-data/imports`에 둡니다.
+
+## 작업실 흐름
+
+홈은 원고가 중심입니다. 설정집 / 묻기 / 점검 / 개요는 곁창(독)이고, 새로 찾은 설정은 인박스 배지로 열립니다. 제출 자료와 원본은 작품 메뉴에 있습니다.
+
+1. **원고 쓰기** — 회차별 자동 저장, 숨김/닫기 keepalive 저장, 선택 문장 AI 편집 제안. 버튼은 **맞아요 / 아니에요**, 상태는 **확인 대기 / 확인됨 / 아님**.
+2. **가져오기** — 붙여넣기와 `.txt/.md/.docx/.pdf/.hwpx`. 파일 한 개는 동기 `from-manuscript`로 바로 채워진 작업실을 엽니다. 여러 파일은 배치 워커가 처리합니다. 한 파일의 여러 화는 회차로 나뉘고, 배치 분석은 나뉜 회차를 모두 봅니다.
+3. **설정 확인** — 추출된 문장은 작가가 고르기 전까지 후보입니다.
+4. **물어보기 / 점검 / 개요** — 확인한 설정과 자료를 근거로 답하고, 원고가 충분할 때만 개요를 제안합니다.
+5. **제출 패키지** — Markdown + 한글 정상 DOCX. 고른 설정과 회차 개요만 들어갑니다.
+
+선택 영역 AI 도움은 문장 다듬기, 명확화, 문체 유지, 중복·어색함 진단, 설정 충돌 확인으로 제한합니다. 서버는 제안만 반환하며 작가가 대안을 승인하기 전에는 원고를 변경하지 않습니다.
+
+## 감사 결함 대비 수정
+
+| 감사 결함 | 수정 |
+| --- | --- |
+| A1: 에이전트가 LLM 결과를 버림 | `ai.ts`가 모델 JSON을 검증·매핑해 **실제 구조화 출력으로 사용**. `fallback` 플래그를 UI에 정직하게 노출 |
+| A2: canon 추출이 데모 고유명사 하드코딩 | 엔진·프롬프트에 고정 인물/설정 **전무**. 임의 장르/작품에서 동작 |
+| A3/A4: 장면·독자 하드코딩 | 프로토타입 범위(핵심 창작 흐름)에서 제외 |
+| A5: 가짜 벡터를 "의미 검색"으로 표기 | 검색을 **어휘 겹침**으로 정직하게 구현·표기. 실제 임베딩 provider 주입 지점만 남김 |
+| B1: PDF 한글 | PDF/HWPX 추출 + 줄바꿈 복구. 제출물은 **DOCX(UTF-8, 한글 정상)** + Markdown |
+| B3: 지식 검사 부정문 오탐 | LLM·폴백 모두 **polarity 비교**로 수정 |
+
+## 파일 구조
+
+- `src/lib/atlas2/` — `types · llm · store · text · retrieval · engine(폴백) · prompts · ai · export · novel-import · imports`
+- `src/app/api/atlas2/` — `projects/from-manuscript · from-batch · manuscripts · assist · analyze · import-batches`
+- `src/app/{layout,page,globals.css}` · `src/app/w/[projectId]/` — 작업실
+- `src/components/atlas2/{LandingV2.tsx, Studio.tsx, Workspace.tsx, client.ts}`
+
+> 홈은 `LandingV2`만 씁니다. 예전 `Landing.tsx`는 제거했습니다. `src/components/AtlasWorkspace.tsx`와 `src/app/api/*`(atlas2 외)는 레거시 atlas-1 표면이며 atlas2 작업실은 쓰지 않습니다.

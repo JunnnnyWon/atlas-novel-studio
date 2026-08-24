@@ -1,0 +1,355 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type { Route } from "next";
+import { client } from "./client";
+import type { Project } from "@/lib/atlas2/types";
+import {
+  mergeStudioSearch,
+  parseStudioSearch,
+  resolveStudioChapterId,
+  studioHref,
+  type DockPanel,
+  type StudioSearch,
+} from "@/lib/atlas2/studio-url";
+import { PENDING_INBOX_LABEL, pendingCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme } from "@/lib/atlas2/studio-copy";
+import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
+import { AccessGate, SessionGate } from "./AccessGate";
+import { ChapterList } from "./ChapterList";
+import { ThemeToggle } from "./ThemeToggle";
+import { Dock, DockTabs, ExportDialog, SourcesDialog } from "./Dock";
+import { InboxOverlay } from "./InboxOverlay";
+import { ManuscriptEditor, type LiveDraft } from "./ManuscriptEditor";
+import { useAtlasSession } from "./useAtlasSession";
+
+export function Studio() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const session = useAtlasSession();
+  const pathParts = pathname.split("/").filter(Boolean);
+  const projectId = pathParts[1] || "";
+  const requestedChapterId = pathParts[2] || null;
+  const search = useMemo(() => parseStudioSearch(searchParams), [searchParams]);
+
+  const [project, setProject] = useState<Project | null>(null);
+  const [projectRole, setProjectRole] = useState<"viewer" | "writer" | "owner">("owner");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [draft, setDraft] = useState<LiveDraft | null>(null);
+  const [workMenu, setWorkMenu] = useState(false);
+  const [chapterMenu, setChapterMenu] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [theme, setTheme] = useState<StudioTheme>("light");
+  const [showTip, setShowTip] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(true);
+  const [coarsePointer, setCoarsePointer] = useState(false);
+  const overviewKickRef = useRef<string | null>(null);
+
+  const flash = useCallback((msg: string, err = false) => {
+    setToast({ msg, err });
+    window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  useEffect(() => {
+    const nextTheme = parseStudioTheme(window.localStorage.getItem(STUDIO_THEME_KEY));
+    setTheme(nextTheme);
+    applyStudioTheme(nextTheme);
+    setShowTip(window.localStorage.getItem(STUDIO_TIP_KEY) !== "1");
+    const desktop = window.matchMedia("(min-width: 860px)");
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const sync = () => {
+      setIsDesktop(desktop.matches);
+      setCoarsePointer(coarse.matches);
+    };
+    sync();
+    desktop.addEventListener("change", sync);
+    coarse.addEventListener("change", sync);
+    return () => {
+      desktop.removeEventListener("change", sync);
+      coarse.removeEventListener("change", sync);
+    };
+  }, []);
+
+  const go = useCallback((
+    next: { chapterId?: string | null; search?: Partial<StudioSearch> },
+    mode: "push" | "replace" = "replace"
+  ) => {
+    const chapterId = next.chapterId === undefined ? requestedChapterId : next.chapterId;
+    const merged = next.search ? mergeStudioSearch(search, next.search) : search;
+    const href = studioHref(projectId, chapterId, merged) as Route;
+    if (mode === "push") router.push(href);
+    else router.replace(href);
+  }, [projectId, requestedChapterId, router, search]);
+
+  useEffect(() => {
+    if (!session.canAccess) return;
+    let cancelled = false;
+    setLoadError("");
+    client.getProject(projectId)
+      .then(({ project: next, role }) => {
+        if (cancelled) return;
+        setProject(next);
+        setProjectRole(role || "owner");
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError((error as Error).message || "작품을 열 수 없습니다.");
+      });
+    return () => { cancelled = true; };
+  }, [projectId, session.canAccess]);
+
+  useEffect(() => {
+    if (!project) return;
+    const resolved = resolveStudioChapterId(project.manuscripts, requestedChapterId);
+    if (resolved !== requestedChapterId) {
+      router.replace(studioHref(projectId, resolved, search) as Route);
+    }
+  }, [project, projectId, requestedChapterId, router, search]);
+
+  useEffect(() => {
+    if (!project || projectRole === "viewer") return;
+    if (!shouldAutoSuggestOverview(project)) return;
+    if (overviewKickRef.current === project.id) return;
+    overviewKickRef.current = project.id;
+    setProject((current) => current ? { ...current, overviewStatus: "generating" } : current);
+    void client.suggestOverview(project.id)
+      .then((response) => {
+        if (response.retryable) overviewKickRef.current = null;
+        setProject(response.project);
+      })
+      .catch(() => setProject((current) => current ? { ...current, overviewStatus: "failed" } : current));
+  }, [project, projectRole]);
+
+  useEffect(() => {
+    if (!project || projectRole === "viewer") return;
+    if (project.manuscripts.length > 0) return;
+    const id = project.id;
+    let cancelled = false;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const [{ project: next }, { batches }] = await Promise.all([
+          client.getProject(id),
+          client.listImportBatches(id),
+        ]);
+        if (cancelled) return;
+        setProject((current) => {
+          if (!current) return next;
+          if (current.manuscripts.length === next.manuscripts.length
+            && current.title === next.title
+            && current.updatedAt === next.updatedAt) return current;
+          return next;
+        });
+        const pending = batches.some((batch) => ["receiving", "queued", "processing"].includes(batch.status));
+        if (next.manuscripts.length === 0 && pending) timer = window.setTimeout(() => void tick(), 1500);
+      } catch {
+        if (!cancelled) timer = window.setTimeout(() => void tick(), 2500);
+      }
+    };
+    timer = window.setTimeout(() => void tick(), 800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [project?.id, project?.manuscripts.length, projectRole]);
+
+  const applyTheme = (value: StudioTheme) => {
+    setTheme(value);
+    window.localStorage.setItem(STUDIO_THEME_KEY, value);
+    applyStudioTheme(value);
+  };
+
+  if (session.authMode === "loading") return <div className="studio-boot" />;
+  if (!session.canAccess) return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} />;
+  if (loadError) {
+    return (
+      <div className="studio-boot">
+        <p>{loadError}</p>
+        <button className="btn" onClick={() => router.push("/" as Route)}>홈으로</button>
+      </div>
+    );
+  }
+  if (!project) return <div className="studio-boot">작품을 여는 중</div>;
+
+  const readOnly = projectRole === "viewer";
+  const pending = pendingCanonCount(project.candidates);
+  const activeChapter = project.manuscripts.find((chapter) => chapter.id === requestedChapterId) || project.manuscripts[0] || null;
+  const focus = search.focus;
+  const showList = isDesktop && !focus;
+  const showDock = !focus;
+  const showDockSheet = showDock && Boolean(search.panel);
+
+  const setPanel = (panel: DockPanel | null) => {
+    if (!panel && search.panel) {
+      const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
+      window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
+      if (pushed) {
+        router.back();
+        return;
+      }
+      go({ search: { panel: null } }, "replace");
+      return;
+    }
+    const opening = !search.panel && Boolean(panel);
+    if (opening) window.sessionStorage.setItem(`atlas-dock-${projectId}`, "1");
+    go({ search: { panel } }, opening ? "push" : "replace");
+  };
+  const setInbox = (inbox: boolean) => {
+    if (!inbox && search.inbox) {
+      const pushed = window.sessionStorage.getItem(`atlas-inbox-${projectId}`) === "1";
+      window.sessionStorage.removeItem(`atlas-inbox-${projectId}`);
+      if (pushed) {
+        router.back();
+        return;
+      }
+      go({ search: { inbox: false } }, "replace");
+      return;
+    }
+    if (inbox && !search.inbox) window.sessionStorage.setItem(`atlas-inbox-${projectId}`, "1");
+    go({ search: { inbox } }, inbox && !search.inbox ? "push" : "replace");
+  };
+  const toggleFocus = () => go({ search: { focus: !search.focus } }, "replace");
+  const goProjects = () => router.push("/projects" as Route);
+  const addChapter = async () => {
+    try {
+      const response = await client.createChapter(project.id);
+      setProject(response.project);
+      go({ chapterId: response.chapter.id }, "push");
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
+  };
+
+  return (
+    <div className="studio-root" data-theme={theme} data-focus={focus ? "1" : "0"}>
+      <header className="studio-topbar">
+        <button className="wordmark wordmark-button" onClick={goProjects} title="프로젝트 관리">
+          <span className="mark">ATL<b>A</b>S</span>
+        </button>
+        <div className="studio-title">
+          <strong>{project.title}</strong>
+          <button className="chapter-switcher" aria-expanded={chapterMenu} onClick={() => setChapterMenu((value) => !value)}>
+            {activeChapter?.title || "회차"} ▾
+          </button>
+        </div>
+        <div className="studio-topbar-actions">
+          {pending > 0 && (
+            <button className="inbox-badge" onClick={() => setInbox(true)}>
+              {PENDING_INBOX_LABEL} {pending}
+            </button>
+          )}
+          {!session.meta?.llm && <span className="chip local"><span className="dot" />간편 모드</span>}
+          <ThemeToggle theme={theme} onThemeChange={applyTheme} />
+          <button className={`btn btn-sm ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
+          <button className="btn btn-sm" aria-expanded={workMenu} onClick={() => setWorkMenu((value) => !value)}>작품 메뉴</button>
+        </div>
+      </header>
+
+      {showDock && (
+        <DockTabs panel={search.panel} onPanel={setPanel} />
+      )}
+
+      {showDockSheet && search.panel && (
+        <Dock
+          project={project}
+          setProject={setProject}
+          panel={search.panel}
+          onPanel={setPanel}
+          busy={busy}
+          setBusy={setBusy}
+          flash={flash}
+          readOnly={readOnly}
+          draft={draft}
+          onOpenSources={() => setSourcesOpen(true)}
+        />
+      )}
+
+      {chapterMenu && (
+        <div className="studio-popover">
+          <ChapterList
+            project={project}
+            activeId={requestedChapterId || ""}
+            readOnly={readOnly}
+            onSelect={(id) => { go({ chapterId: id }, "push"); setChapterMenu(false); }}
+            onAdd={() => { void addChapter(); setChapterMenu(false); }}
+            flash={flash}
+            setProject={setProject}
+            onOpenInbox={() => setInbox(true)}
+            onDeleted={(chapterId) => { go({ chapterId }, "push"); setChapterMenu(false); }}
+          />
+        </div>
+      )}
+
+      {workMenu && (
+        <div className="studio-popover work-menu" role="menu">
+          <button onClick={() => { setSourcesOpen(true); setWorkMenu(false); }}>원본 담기</button>
+          <button onClick={() => { setExportOpen(true); setWorkMenu(false); }}>제출 자료</button>
+          <button onClick={() => applyTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "어두운 화면" : "밝은 화면"}</button>
+          <button onClick={goProjects}>다른 작품</button>
+          {session.authMode === "beta-token" && <button onClick={() => { session.lock(); goProjects(); }}>접근 종료</button>}
+          {session.sessionUser && <button onClick={() => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/"))}>로그아웃</button>}
+        </div>
+      )}
+
+      <div className={`studio-body ${showList ? "has-list" : ""}`}>
+        {showList && (
+          <ChapterList
+            project={project}
+            activeId={requestedChapterId || ""}
+            readOnly={readOnly}
+            onSelect={(id) => go({ chapterId: id }, "push")}
+            onAdd={() => void addChapter()}
+            flash={flash}
+            setProject={setProject}
+            onOpenInbox={() => setInbox(true)}
+            onDeleted={(chapterId) => go({ chapterId }, "push")}
+          />
+        )}
+        <div className="manuscript-workspace manuscript-workspace-v2">
+          <ManuscriptEditor
+            project={project}
+            setProject={setProject}
+            chapterId={requestedChapterId}
+            onChapterChange={(id) => go({ chapterId: id }, "push")}
+            onAddChapter={() => void addChapter()}
+            busy={busy}
+            setBusy={setBusy}
+            flash={flash}
+            readOnly={readOnly}
+            onOpenInbox={() => setInbox(true)}
+            onDraftChange={setDraft}
+            showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
+            onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
+          />
+        </div>
+      </div>
+
+      {search.inbox && (
+        <InboxOverlay
+          project={project}
+          setProject={setProject}
+          flash={flash}
+          presentation={coarsePointer || !isDesktop ? "deck" : "sheet"}
+          onClose={() => setInbox(false)}
+        />
+      )}
+      {sourcesOpen && (
+        <SourcesDialog
+          project={project}
+          setProject={setProject}
+          busy={busy}
+          setBusy={setBusy}
+          flash={flash}
+          readOnly={readOnly}
+          onClose={() => setSourcesOpen(false)}
+          onOpenInbox={() => { setSourcesOpen(false); setInbox(true); }}
+        />
+      )}
+      {exportOpen && <ExportDialog project={project} flash={flash} onClose={() => setExportOpen(false)} />}
+      {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,571 @@
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AtlasProjectRole } from "@/lib/atlas-auth";
+import type { ManuscriptChapter, ManuscriptRevision, Project, ProjectSummary } from "./types";
+
+export function atlas2DataDir() {
+  const value = process.env.ATLAS2_DATA_DIR?.trim();
+  if (value && value !== "undefined") return value;
+  return join(process.cwd(), ".atlas-data");
+}
+
+const DATA_DIR = atlas2DataDir();
+let pool: import("pg").Pool | undefined;
+
+export class Atlas2WriteConflictError extends Error {
+  constructor() {
+    super("Atlas2 project changed during save");
+    this.name = "Atlas2WriteConflictError";
+  }
+}
+
+function hasPostgres() {
+  return Boolean(process.env.DATABASE_URL?.trim());
+}
+
+async function db() {
+  if (!pool) {
+    const { Pool } = await import("pg");
+    pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  }
+  return pool;
+}
+
+export async function atlas2Database() {
+  return db();
+}
+
+export function hasAtlas2Postgres() {
+  return hasPostgres();
+}
+
+export async function withAtlas2User<T>(internalId: string, operation: (client: import("pg").PoolClient) => Promise<T>) {
+  const client = await (await db()).connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE atlas_app");
+    await client.query(`SELECT set_config('app.user_id', $1, TRUE)`, [internalId]);
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function ensureDir() {
+  await mkdir(DATA_DIR, { recursive: true });
+}
+
+function projectPath(id: string) {
+  return join(DATA_DIR, `${id}.json`);
+}
+
+export function newId(prefix: string) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function normalizeProject(project: Project): Project {
+  const overviewStatus = project.overviewStatus
+    || (project.creationMode === "manuscript" ? "empty" : "ready");
+  return {
+    ...project,
+    creationMode: project.creationMode === "manuscript" ? "manuscript" : "idea",
+    manuscripts: Array.isArray(project.manuscripts)
+      ? project.manuscripts.slice().sort((a, b) => a.order - b.order)
+      : [],
+    manuscriptRevisions: Array.isArray(project.manuscriptRevisions) ? project.manuscriptRevisions : [],
+    sources: Array.isArray(project.sources) ? project.sources : [],
+    candidates: Array.isArray(project.candidates) ? project.candidates : [],
+    reviews: Array.isArray(project.reviews) ? project.reviews : [],
+    answers: Array.isArray(project.answers) ? project.answers : [],
+    overviewStatus,
+    overviewSuggestion: project.overviewSuggestion,
+  };
+}
+
+function summary(project: Project, role?: AtlasProjectRole): ProjectSummary {
+  return {
+    id: project.id,
+    title: project.title,
+    genre: project.genre,
+    topic: project.topic,
+    updatedAt: project.updatedAt,
+    sourceCount: project.sources.length,
+    canonCount: project.candidates.filter((candidate) => candidate.status === "approved").length,
+    manuscriptCount: project.manuscripts.length,
+    role,
+  };
+}
+
+export async function ensureAtlas2User(externalUserId: string, profile?: {
+  provider?: string;
+  email?: string;
+  emailVerified?: boolean;
+  displayName?: string;
+  avatarUrl?: string;
+}) {
+  if (!hasPostgres()) return externalUserId;
+  const database = await db();
+  const provider = profile?.provider || "atlas";
+  const result = await database.query<{ id: string }>(
+    `INSERT INTO atlas_users (
+       oidc_provider, provider_subject, email, email_verified, display_name, avatar_url, last_login_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, NOW())
+     ON CONFLICT (oidc_provider, provider_subject) DO UPDATE SET
+       email = COALESCE(EXCLUDED.email, atlas_users.email),
+       email_verified = EXCLUDED.email_verified OR atlas_users.email_verified,
+       display_name = COALESCE(EXCLUDED.display_name, atlas_users.display_name),
+       avatar_url = COALESCE(EXCLUDED.avatar_url, atlas_users.avatar_url),
+       last_login_at = NOW()
+     RETURNING id`,
+    [provider, externalUserId, profile?.email || null, profile?.emailVerified || false, profile?.displayName || null, profile?.avatarUrl || null],
+  );
+  return result.rows[0].id;
+}
+
+export async function acceptPendingAtlas2Invitations(externalUserId: string, email?: string) {
+  if (!hasPostgres() || !email) return 0;
+  const userId = await internalUserId(externalUserId);
+  const database = await db();
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const invitations = await client.query<{ id: string; project_id: string; role: AtlasProjectRole }>(
+      `SELECT id, project_id, role FROM atlas_project_invitations
+       WHERE LOWER(email) = LOWER($1) AND accepted_at IS NULL AND expires_at > NOW()
+       FOR UPDATE`,
+      [email],
+    );
+    for (const invitation of invitations.rows) {
+      await client.query(
+        `INSERT INTO atlas2_project_memberships (project_id, user_id, role)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (project_id, user_id) DO NOTHING`,
+        [invitation.project_id, userId, invitation.role],
+      );
+      await client.query(`UPDATE atlas_project_invitations SET accepted_at = NOW() WHERE id = $1`, [invitation.id]);
+    }
+    await client.query("COMMIT");
+    return invitations.rowCount || 0;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function atlas2UserProfile(externalUserId: string) {
+  if (!hasPostgres()) return { id: externalUserId, email: null, displayName: null, avatarUrl: null };
+  const result = await (await db()).query<{
+    id: string; email: string | null; display_name: string | null; avatar_url: string | null;
+  }>(
+    `SELECT id, email, display_name, avatar_url FROM atlas_users
+     WHERE provider_subject = $1 ORDER BY last_login_at DESC LIMIT 1`,
+    [externalUserId],
+  );
+  const row = result.rows[0];
+  return row
+    ? { id: row.id, email: row.email, displayName: row.display_name, avatarUrl: row.avatar_url }
+    : { id: externalUserId, email: null, displayName: null, avatarUrl: null };
+}
+
+export async function listProjectMembers(projectId: string) {
+  if (!hasPostgres()) return [];
+  const result = await (await db()).query(
+    `SELECT u.id, u.email, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", m.role
+     FROM atlas2_project_memberships m JOIN atlas_users u ON u.id = m.user_id
+     WHERE m.project_id = $1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'writer' THEN 1 ELSE 2 END, u.email`,
+    [projectId],
+  );
+  return result.rows;
+}
+
+export async function updateProjectMemberRole(projectId: string, memberId: string, role: AtlasProjectRole) {
+  if (!hasPostgres()) throw new Error("Project memberships require PostgreSQL");
+  const database = await db();
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query<{ role: AtlasProjectRole }>(
+      `SELECT role FROM atlas2_project_memberships WHERE project_id = $1 AND user_id = $2 FOR UPDATE`,
+      [projectId, memberId],
+    );
+    if (!current.rows[0]) throw new Error("membership-not-found");
+    if (current.rows[0].role === "owner" && role !== "owner") {
+      const owners = await client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM atlas2_project_memberships WHERE project_id = $1 AND role = 'owner'`,
+        [projectId],
+      );
+      if (Number(owners.rows[0].count) <= 1) throw new Error("last-owner");
+    }
+    const result = await client.query(
+      `UPDATE atlas2_project_memberships SET role = $3, updated_at = NOW()
+       WHERE project_id = $1 AND user_id = $2 RETURNING project_id AS "projectId", user_id AS "userId", role`,
+      [projectId, memberId, role],
+    );
+    await client.query("COMMIT");
+    return result.rows[0];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function removeProjectMember(projectId: string, memberId: string) {
+  if (!hasPostgres()) throw new Error("Project memberships require PostgreSQL");
+  const database = await db();
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query<{ role: AtlasProjectRole }>(
+      `SELECT role FROM atlas2_project_memberships WHERE project_id = $1 AND user_id = $2 FOR UPDATE`,
+      [projectId, memberId],
+    );
+    if (!current.rows[0]) throw new Error("membership-not-found");
+    if (current.rows[0].role === "owner") {
+      const owners = await client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM atlas2_project_memberships WHERE project_id = $1 AND role = 'owner'`,
+        [projectId],
+      );
+      if (Number(owners.rows[0].count) <= 1) throw new Error("last-owner");
+    }
+    await client.query(`DELETE FROM atlas2_project_memberships WHERE project_id = $1 AND user_id = $2`, [projectId, memberId]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function archiveProject(projectId: string) {
+  if (!hasPostgres()) return false;
+  const result = await (await db()).query(`UPDATE atlas_projects SET archived_at = NOW() WHERE id = $1 AND archived_at IS NULL`, [projectId]);
+  return Boolean(result.rowCount);
+}
+
+export async function inviteProjectMember(projectId: string, externalUserId: string, email: string, role: "viewer" | "writer") {
+  const invitedBy = await internalUserId(externalUserId);
+  const result = await (await db()).query(
+    `INSERT INTO atlas_project_invitations (project_id, email, role, invited_by, expires_at)
+     VALUES ($1, LOWER($2), $3, $4, NOW() + INTERVAL '7 days')
+     ON CONFLICT (project_id, LOWER(email)) WHERE accepted_at IS NULL
+     DO UPDATE SET role = EXCLUDED.role, invited_by = EXCLUDED.invited_by, expires_at = EXCLUDED.expires_at
+     RETURNING id, project_id AS "projectId", email, role, expires_at AS "expiresAt"`,
+    [projectId, email, role, invitedBy],
+  );
+  return result.rows[0];
+}
+
+export async function internalUserId(externalUserId: string) {
+  if (!hasPostgres()) return externalUserId;
+  const database = await db();
+  const found = await database.query<{ id: string }>(
+    `SELECT id FROM atlas_users WHERE provider_subject = $1 ORDER BY last_login_at DESC LIMIT 1`,
+    [externalUserId],
+  );
+  return found.rows[0]?.id || ensureAtlas2User(externalUserId);
+}
+
+export async function projectRoleForUser(projectId: string, externalUserId: string): Promise<AtlasProjectRole | null> {
+  if (!hasPostgres()) return "owner";
+  const userId = await internalUserId(externalUserId);
+  return withAtlas2User(userId, async (client) => {
+    const result = await client.query<{ role: AtlasProjectRole }>(
+      `SELECT role FROM atlas2_project_memberships WHERE project_id = $1 AND user_id = $2 LIMIT 1`,
+      [projectId, userId],
+    );
+    return result.rows[0]?.role || null;
+  });
+}
+
+async function syncManuscripts(
+  client: import("pg").PoolClient,
+  projectId: string,
+  chapters: ManuscriptChapter[],
+  revisions: ManuscriptRevision[],
+) {
+  const stored = await client.query<{
+    id: string; title: string; chapter_order: number; version: number; last_analyzed_revision_id: string | null;
+    content: string; content_rich: unknown | null;
+  }>(`SELECT id, title, chapter_order, version, last_analyzed_revision_id, content, content_rich
+      FROM atlas_manuscript_chapters WHERE project_id = $1`, [projectId]);
+  const storedById = new Map(stored.rows.map((row) => [row.id, row]));
+  const orderChanged = chapters.some((chapter) => storedById.get(chapter.id)?.chapter_order !== chapter.order);
+  if (orderChanged) {
+    await client.query(`UPDATE atlas_manuscript_chapters SET chapter_order = chapter_order + 1000000 WHERE project_id = $1`, [projectId]);
+  }
+  for (const chapter of chapters) {
+    const previous = storedById.get(chapter.id);
+    const richEqual = JSON.stringify(previous?.content_rich ?? null) === JSON.stringify(chapter.contentRich ?? null);
+    if (!orderChanged && previous && previous.version === chapter.version && previous.title === chapter.title
+      && previous.chapter_order === chapter.order && previous.content === chapter.content && richEqual
+      && previous.last_analyzed_revision_id === (chapter.lastAnalyzedRevisionId || null)) continue;
+    await client.query(
+      `INSERT INTO atlas_manuscript_chapters
+       (id, project_id, title, chapter_order, content, content_rich, version, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, to_timestamp($8 / 1000.0), to_timestamp($9 / 1000.0))
+       ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, chapter_order = EXCLUDED.chapter_order,
+         content = EXCLUDED.content, content_rich = EXCLUDED.content_rich, version = EXCLUDED.version, updated_at = EXCLUDED.updated_at`,
+      [chapter.id, projectId, chapter.title, chapter.order, chapter.content,
+        chapter.contentRich ? JSON.stringify(chapter.contentRich) : null,
+        chapter.version, chapter.createdAt, chapter.updatedAt],
+    );
+  }
+  for (const revision of revisions) {
+    await client.query(
+      `INSERT INTO atlas_manuscript_revisions
+       (id, project_id, chapter_id, content, version, reason, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7 / 1000.0))
+       ON CONFLICT (id) DO NOTHING`,
+      [revision.id, projectId, revision.chapterId, revision.content, revision.version, revision.reason, revision.createdAt],
+    );
+  }
+  for (const chapter of chapters) {
+    await client.query(
+      `UPDATE atlas_manuscript_chapters SET last_analyzed_revision_id = $1 WHERE id = $2 AND project_id = $3
+       AND last_analyzed_revision_id IS DISTINCT FROM $1`,
+      [chapter.lastAnalyzedRevisionId || null, chapter.id, projectId],
+    );
+  }
+  await client.query(
+    `DELETE FROM atlas_manuscript_chapters WHERE project_id = $1 AND NOT (id = ANY($2::text[]))`,
+    [projectId, chapters.map((chapter) => chapter.id)],
+  );
+  await client.query(
+    `DELETE FROM atlas_manuscript_revisions WHERE project_id = $1 AND NOT (id = ANY($2::text[]))`,
+    [projectId, revisions.map((revision) => revision.id)],
+  );
+}
+
+async function syncSourcesAndCandidates(client: import("pg").PoolClient, project: Project) {
+  for (const source of project.sources) {
+    await client.query(
+      `INSERT INTO atlas2_sources
+       (id, project_id, label, kind, text, manuscript_chapter_id, manuscript_revision_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8 / 1000.0), NOW())
+       ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label, kind = EXCLUDED.kind, text = EXCLUDED.text,
+         manuscript_chapter_id = EXCLUDED.manuscript_chapter_id,
+         manuscript_revision_id = EXCLUDED.manuscript_revision_id, updated_at = NOW()`,
+      [source.id, project.id, source.label, source.kind, source.text, source.manuscriptChapterId || null,
+        source.manuscriptRevisionId || null, source.createdAt],
+    );
+    for (const span of source.spans) {
+      await client.query(
+        `INSERT INTO atlas2_source_spans
+         (id, project_id, source_id, span_index, start_offset, end_offset, text, hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (project_id, id) DO UPDATE SET span_index = EXCLUDED.span_index, start_offset = EXCLUDED.start_offset,
+           end_offset = EXCLUDED.end_offset, text = EXCLUDED.text, hash = EXCLUDED.hash`,
+        [span.id, project.id, source.id, span.index, span.start, span.end, span.text, span.hash],
+      );
+    }
+  }
+  await client.query(
+    `DELETE FROM atlas2_sources WHERE project_id = $1 AND NOT (id = ANY($2::text[]))`,
+    [project.id, project.sources.map((source) => source.id)],
+  );
+  for (const candidate of project.candidates) {
+    await client.query(
+      `INSERT INTO atlas2_canon_candidates
+       (id, project_id, kind, title, statement, detail, tags, confidence, confidence_source,
+        evidence, status, origin, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11, $12,
+         to_timestamp($13 / 1000.0), to_timestamp($14 / 1000.0))
+       ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
+         statement = EXCLUDED.statement, detail = EXCLUDED.detail, tags = EXCLUDED.tags,
+         confidence = EXCLUDED.confidence, confidence_source = EXCLUDED.confidence_source,
+         evidence = EXCLUDED.evidence, status = EXCLUDED.status, origin = EXCLUDED.origin,
+         updated_at = EXCLUDED.updated_at`,
+      [candidate.id, project.id, candidate.kind, candidate.title, candidate.statement, candidate.detail || null,
+        JSON.stringify(candidate.tags), candidate.confidence, candidate.confidenceSource,
+        JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt],
+    );
+  }
+  await client.query(
+    `DELETE FROM atlas2_canon_candidates WHERE project_id = $1 AND NOT (id = ANY($2::text[]))`,
+    [project.id, project.candidates.map((candidate) => candidate.id)],
+  );
+}
+
+function normalizedSignature(project: Project) {
+  const value = [
+    project.sources.map((source) => `${source.id}:${source.text.length}:${source.spans.map((span) => span.hash).join("")}`).join("|"),
+    project.candidates.map((candidate) => `${candidate.id}:${candidate.updatedAt}:${candidate.status}`).join("|"),
+  ].join("//");
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function lightweightProject(project: Project, signature: string): Project {
+  return { ...project, manuscripts: [], manuscriptRevisions: [], sources: [], candidates: [], _normalizedSignature: signature } as Project;
+}
+
+export async function saveProject(project: Project, externalUserId?: string): Promise<Project> {
+  const baseUpdatedAt = project.updatedAt;
+  const next = normalizeProject({ ...project, updatedAt: Date.now() });
+  const signature = normalizedSignature(next);
+  if (!hasPostgres()) {
+    await ensureDir();
+    await writeFile(projectPath(next.id), JSON.stringify(next, null, 2), "utf8");
+    return next;
+  }
+  if (!externalUserId) throw new Error("Atlas2 project writes require an authenticated user");
+  const userId = await internalUserId(externalUserId);
+  const database = await db();
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE atlas_app");
+    await client.query(`SELECT set_config('app.user_id', $1, TRUE)`, [userId]);
+    const existing = await client.query<{ id: string; normalized_signature: string | null }>(
+      `SELECT id, project_state->>'_normalizedSignature' AS normalized_signature FROM atlas_projects WHERE id = $1 FOR UPDATE`, [next.id]);
+    if (existing.rowCount === 0) {
+      await client.query(
+        `INSERT INTO atlas_projects
+         (id, title, creation_mode, project_state, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, to_timestamp($6 / 1000.0), to_timestamp($7 / 1000.0))`,
+        [next.id, next.title, next.creationMode, JSON.stringify(lightweightProject(next, signature)), userId, next.createdAt, next.updatedAt],
+      );
+      await client.query(
+        `INSERT INTO atlas2_project_memberships (project_id, user_id, role, created_by)
+         VALUES ($1, $2, 'owner', $2)`,
+        [next.id, userId],
+      );
+    } else {
+      const updated = await client.query(
+        `UPDATE atlas_projects SET title = $2, creation_mode = $3, project_state = $4::jsonb,
+         updated_at = to_timestamp($5 / 1000.0)
+         WHERE id = $1 AND (project_state->>'updatedAt')::bigint = $6`,
+        [next.id, next.title, next.creationMode, JSON.stringify(lightweightProject(next, signature)), next.updatedAt, baseUpdatedAt],
+      );
+      if (updated.rowCount === 0) throw new Atlas2WriteConflictError();
+    }
+    await syncManuscripts(client, next.id, next.manuscripts, next.manuscriptRevisions);
+    if (existing.rowCount === 0 || existing.rows[0].normalized_signature !== signature) {
+      await syncSourcesAndCandidates(client, next);
+    }
+    await client.query("COMMIT");
+    return next;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function getProject(id: string): Promise<Project | null> {
+  if (!hasPostgres()) {
+    try {
+      return normalizeProject(JSON.parse(await readFile(projectPath(id), "utf8")) as Project);
+    } catch {
+      return null;
+    }
+  }
+  const database = await db();
+  const result = await database.query<{ project_state: Project }>(
+    `SELECT project_state FROM atlas_projects WHERE id = $1 AND archived_at IS NULL LIMIT 1`,
+    [id],
+  );
+  if (!result.rows[0]) return null;
+  const [chapters, revisions, sources, spans, candidates] = await Promise.all([
+    database.query(`SELECT id, title, chapter_order AS "order", content, content_rich AS "contentRich", version,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
+      last_analyzed_revision_id AS "lastAnalyzedRevisionId"
+      FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`, [id]),
+    database.query(`SELECT id, chapter_id AS "chapterId", content, version, reason,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt"
+      FROM atlas_manuscript_revisions WHERE project_id = $1 ORDER BY created_at`, [id]),
+    database.query(`SELECT id, label, kind, text,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+      manuscript_chapter_id AS "manuscriptChapterId", manuscript_revision_id AS "manuscriptRevisionId"
+      FROM atlas2_sources WHERE project_id = $1 ORDER BY created_at`, [id]),
+    database.query(`SELECT id, source_id AS "sourceId", span_index AS index, start_offset AS start,
+      end_offset AS end, text, hash FROM atlas2_source_spans WHERE project_id = $1 ORDER BY source_id, span_index`, [id]),
+    database.query(`SELECT id, kind, title, statement, detail, tags, confidence,
+      confidence_source AS "confidenceSource", evidence, status, origin,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt"
+      FROM atlas2_canon_candidates WHERE project_id = $1 ORDER BY created_at`, [id]),
+  ]);
+  const spansBySource = new Map<string, typeof spans.rows>();
+  for (const span of spans.rows) {
+    const sourceId = String(span.sourceId);
+    spansBySource.set(sourceId, (spansBySource.get(sourceId) || []).concat(span));
+  }
+  return normalizeProject({
+    ...result.rows[0].project_state,
+    manuscripts: chapters.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) })),
+    manuscriptRevisions: revisions.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt) })),
+    sources: sources.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), spans: spansBySource.get(String(row.id)) || [] })),
+    candidates: candidates.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) })),
+  } as Project);
+}
+
+export async function listProjects(externalUserId?: string): Promise<ProjectSummary[]> {
+  if (!hasPostgres()) {
+    await ensureDir();
+    const files = (await readdir(DATA_DIR).catch(() => [])).filter((file) => file.endsWith(".json") && !file.endsWith(".vectors.json"));
+    const projects = await Promise.all(files.map(async (file) => {
+      try { return normalizeProject(JSON.parse(await readFile(join(DATA_DIR, file), "utf8")) as Project); }
+      catch { return null; }
+    }));
+    return projects.filter((project): project is Project => Boolean(project)).map((project) => summary(project)).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  if (!externalUserId) return [];
+  const userId = await internalUserId(externalUserId);
+  return withAtlas2User(userId, async (client) => {
+    const result = await client.query<{ project_state: Project; role: AtlasProjectRole; source_count: string; canon_count: string; manuscript_count: string }>(
+      `SELECT p.project_state, m.role,
+         (SELECT COUNT(*)::text FROM atlas2_sources s WHERE s.project_id = p.id) AS source_count,
+         (SELECT COUNT(*)::text FROM atlas2_canon_candidates c WHERE c.project_id = p.id AND c.status = 'approved') AS canon_count,
+         (SELECT COUNT(*)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id) AS manuscript_count
+       FROM atlas_projects p
+       JOIN atlas2_project_memberships m ON m.project_id = p.id
+       WHERE m.user_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC`,
+      [userId],
+    );
+    return result.rows.map((row) => ({
+      ...summary(normalizeProject(row.project_state), row.role),
+      sourceCount: Number(row.source_count),
+      canonCount: Number(row.canon_count),
+      manuscriptCount: Number(row.manuscript_count),
+    }));
+  });
+}
+
+export type VecStore = { model: string; items: Record<string, { vec: number[]; hash: string }> };
+function vecPath(id: string) { return join(DATA_DIR, `${id}.vectors.json`); }
+const vecCache = new Map<string, { mtimeMs: number; store: VecStore }>();
+
+export async function loadVectors(id: string): Promise<VecStore> {
+  try {
+    const fileStat = await stat(vecPath(id));
+    const cached = vecCache.get(id);
+    if (cached?.mtimeMs === fileStat.mtimeMs) return cached.store;
+    const parsed = JSON.parse(await readFile(vecPath(id), "utf8")) as VecStore;
+    if (parsed?.items) { vecCache.set(id, { mtimeMs: fileStat.mtimeMs, store: parsed }); return parsed; }
+  } catch { /* no vector cache */ }
+  return { model: "", items: {} };
+}
+
+export async function saveVectors(id: string, store: VecStore) {
+  await ensureDir();
+  await writeFile(vecPath(id), JSON.stringify(store), "utf8");
+  try { vecCache.set(id, { mtimeMs: (await stat(vecPath(id))).mtimeMs, store }); }
+  catch { vecCache.delete(id); }
+}

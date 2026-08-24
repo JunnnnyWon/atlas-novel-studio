@@ -1,0 +1,43 @@
+import { NextResponse } from "next/server";
+import { getProject, newId, saveProject } from "@/lib/atlas2/store";
+import { runReview } from "@/lib/atlas2/ai";
+import type { DraftReview } from "@/lib/atlas2/types";
+import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const originResponse = guardAtlas2MutationOrigin(request);
+  if (originResponse) return originResponse;
+  const auth = await requireAtlas2Project(request, id, "write");
+  if (!auth.ok) return auth.response;
+  const project = await getProject(id);
+  if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
+
+  let body: { draftLabel?: string; draft?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "본문(JSON)을 읽지 못했습니다." }, { status: 400 });
+  }
+  const draft = (body.draft || "").trim();
+  const draftLabel = (body.draftLabel || "초안").trim();
+  if (draft.length < 10) return NextResponse.json({ error: "검수할 초안이 너무 짧습니다." }, { status: 400 });
+
+  const run = await runReview(project, draftLabel, draft);
+  const review: DraftReview = {
+    id: newId("rev"),
+    createdAt: Date.now(),
+    draftLabel,
+    issues: run.issues,
+    summary: run.summary,
+    provider: run.provider,
+    fallback: run.fallback,
+  };
+  project.reviews.unshift(review);
+  project.reviews = project.reviews.slice(0, 20);
+  await saveProject(project, auth.actor.userId);
+  return NextResponse.json({ review });
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Atlas Oracle VM backup
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=atlas
+Group=atlas
+WorkingDirectory=/srv/atlas
+Environment=ATLAS_ORACLE_ENV_FILE=/srv/atlas/.env.oracle
+ExecStart=/bin/bash /srv/atlas/scripts/oracle-backup.sh
