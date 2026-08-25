@@ -30,7 +30,7 @@ import {
   parseManuscriptLineHeight,
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
-import { chapterDeleteConfirmMessage, nextChapterIdAfterDelete, PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
+import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice, ProviderTag } from "./studio-shared";
 
 const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string }[] = [
@@ -43,9 +43,8 @@ const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string }[] = [
 
 const BLOCK_SEPARATOR = "\n";
 const PANE_WIDTH_KEY = "atlas-manuscript-pane-width";
-const PANE_HEIGHT_KEY = "atlas-manuscript-pane-height";
 const DEFAULT_PANE_WIDTH = 760;
-const DEFAULT_PANE_HEIGHT = 560;
+const LINE_HEIGHT_CUSTOM = "__custom__";
 
 export type LiveDraft = { chapterId: string; title: string; content: string };
 
@@ -114,13 +113,16 @@ function UndoIcon({ direction }: { direction: "undo" | "redo" }) {
 }
 
 function LineHeightField({ editor, readOnly }: { editor: Editor; readOnly: boolean }) {
-  const applied = String(editor.getAttributes("paragraph").lineHeight || "1.9");
-  const [draft, setDraft] = useState(applied);
+  const rawApplied = editor.getAttributes("paragraph").lineHeight;
+  const applied = rawApplied ? String(rawApplied) : "1.5";
   const isPreset = (MANUSCRIPT_LINE_HEIGHT_OPTIONS as readonly string[]).includes(applied);
+  const [customOpen, setCustomOpen] = useState(!isPreset);
+  const [draft, setDraft] = useState(applied);
 
   useEffect(() => {
     setDraft(applied);
-  }, [applied]);
+    setCustomOpen(!isPreset);
+  }, [applied, isPreset]);
 
   const apply = (raw: string) => {
     const parsed = parseManuscriptLineHeight(raw);
@@ -130,6 +132,7 @@ function LineHeightField({ editor, readOnly }: { editor: Editor; readOnly: boole
     }
     editor.chain().focus().setLineHeight(parsed).run();
     setDraft(parsed);
+    setCustomOpen(!(MANUSCRIPT_LINE_HEIGHT_OPTIONS as readonly string[]).includes(parsed));
   };
 
   return (
@@ -137,32 +140,41 @@ function LineHeightField({ editor, readOnly }: { editor: Editor; readOnly: boole
       <label>
         <span className="sr-only">줄간격</span>
         <select
-          value={isPreset ? applied : ""}
+          value={customOpen || !isPreset ? LINE_HEIGHT_CUSTOM : applied}
           disabled={readOnly}
-          onChange={(event) => apply(event.target.value)}
+          onChange={(event) => {
+            if (event.target.value === LINE_HEIGHT_CUSTOM) {
+              setCustomOpen(true);
+              return;
+            }
+            setCustomOpen(false);
+            apply(event.target.value);
+          }}
         >
-          {!isPreset && <option value="">{applied}</option>}
           {MANUSCRIPT_LINE_HEIGHT_OPTIONS.map((lineHeight) => (
             <option key={lineHeight} value={lineHeight}>{lineHeight}</option>
           ))}
+          <option value={LINE_HEIGHT_CUSTOM}>직접…</option>
         </select>
       </label>
-      <label>
-        <span className="sr-only">줄간격 직접 입력</span>
-        <input
-          type="number"
-          min={1}
-          max={3}
-          step={0.05}
-          value={draft}
-          disabled={readOnly}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => apply(draft)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") apply(draft);
-          }}
-        />
-      </label>
+      {customOpen && (
+        <label>
+          <span className="sr-only">줄간격 직접 입력</span>
+          <input
+            type="number"
+            min={1}
+            max={3}
+            step={0.05}
+            value={draft}
+            disabled={readOnly}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => apply(draft)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") apply(draft);
+            }}
+          />
+        </label>
+      )}
     </div>
   );
 }
@@ -240,19 +252,16 @@ function ManuscriptToolbar({
           if (current <= 0) editor.chain().focus().unsetParagraphIndent().run();
           else editor.chain().focus().setParagraphIndent(`${Math.max(0, current - 24)}px`).run();
         }}>←</button>
-        <button type="button" className="icon-command icon-command-labeled" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
+        <button type="button" className="icon-command" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
           <FirstLineIcon />
-          <span className="icon-command-caption">첫줄</span>
         </button>
       </div>
       <div className="manuscript-toolbar-group" aria-label="편집">
-        <button type="button" className="icon-command icon-command-labeled" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
+        <button type="button" className="icon-command" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
           <UndoIcon direction="undo" />
-          <span className="icon-command-caption">취소</span>
         </button>
-        <button type="button" className="icon-command icon-command-labeled" disabled={readOnly || !editor.can().redo()} title="다시 실행" aria-label="다시 실행" onClick={() => editor.chain().focus().redo().run()}>
+        <button type="button" className="icon-command" disabled={readOnly || !editor.can().redo()} title="다시 실행" aria-label="다시 실행" onClick={() => editor.chain().focus().redo().run()}>
           <UndoIcon direction="redo" />
-          <span className="icon-command-caption">다시</span>
         </button>
         <button type="button" className="icon-command" disabled={readOnly} aria-pressed={findOpen} onClick={onToggleFind}>찾기</button>
       </div>
@@ -341,7 +350,6 @@ export function ManuscriptEditor({
   project,
   setProject,
   chapterId,
-  onChapterChange,
   onAddChapter,
   busy,
   setBusy,
@@ -383,7 +391,6 @@ export function ManuscriptEditor({
   const [composing, setComposing] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [paneWidth, setPaneWidth] = useState(DEFAULT_PANE_WIDTH);
-  const [paneHeight, setPaneHeight] = useState(DEFAULT_PANE_HEIGHT);
   const [selectionToolbar, setSelectionToolbar] = useState({ float: false, top: 0, left: 0, width: 0 });
   const writingSurfaceRef = useRef<HTMLElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -402,7 +409,6 @@ export function ManuscriptEditor({
 
   useEffect(() => {
     setPaneWidth(readPaneSize(PANE_WIDTH_KEY, DEFAULT_PANE_WIDTH));
-    setPaneHeight(readPaneSize(PANE_HEIGHT_KEY, DEFAULT_PANE_HEIGHT));
   }, []);
 
   useEffect(() => { titleRef.current = title; }, [title]);
@@ -665,22 +671,14 @@ export function ManuscriptEditor({
     void apply();
   }, [chapterId, loadChapter, project.manuscripts, saveNow]);
 
-  const startResize = (axis: "width" | "height", event: React.PointerEvent<HTMLButtonElement>) => {
+  const startResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startY = event.clientY;
     const startWidth = paneWidth;
-    const startHeight = paneHeight;
     const onMove = (moveEvent: PointerEvent) => {
-      if (axis === "width") {
-        const next = Math.max(420, Math.min(window.innerWidth - 48, startWidth + (moveEvent.clientX - startX) * 2));
-        setPaneWidth(next);
-        window.localStorage.setItem(PANE_WIDTH_KEY, String(Math.round(next)));
-      } else {
-        const next = Math.max(280, Math.min(window.innerHeight - 220, startHeight + (moveEvent.clientY - startY)));
-        setPaneHeight(next);
-        window.localStorage.setItem(PANE_HEIGHT_KEY, String(Math.round(next)));
-      }
+      const next = Math.max(420, Math.min(window.innerWidth - 48, startWidth + (moveEvent.clientX - startX) * 2));
+      setPaneWidth(next);
+      window.localStorage.setItem(PANE_WIDTH_KEY, String(Math.round(next)));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -688,43 +686,6 @@ export function ManuscriptEditor({
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  };
-
-  const moveChapter = async (delta: number) => {
-    if (!active) return;
-    if (dirty && !(await saveNow())) return;
-    try {
-      const response = await client.updateChapter(project.id, active.id, {
-        baseVersion: versionRef.current,
-        order: active.order + delta,
-      });
-      setProject(response.project);
-      loadChapter(response.chapter);
-    } catch (error) {
-      flash((error as Error).message, true);
-    }
-  };
-
-  const removeChapter = async () => {
-    if (!active || !window.confirm(chapterDeleteConfirmMessage(active.title))) return;
-    const nextId = nextChapterIdAfterDelete(project.manuscripts.map((chapter) => chapter.id), active.id);
-    try {
-      const response = await client.deleteChapter(project.id, active.id);
-      setProject(response.project);
-      const next = nextId ? response.project.manuscripts.find((chapter) => chapter.id === nextId) : undefined;
-      if (next) {
-        loadChapter(next);
-        onChapterChange(next.id);
-      } else {
-        setActiveId("");
-        setTitle("");
-        setContent("");
-        setContentRich(null);
-        onChapterChange(null);
-      }
-    } catch (error) {
-      flash((error as Error).message, true);
-    }
   };
 
   const analyze = async () => {
@@ -828,17 +789,13 @@ export function ManuscriptEditor({
             <input className="chapter-title-input" value={title} onChange={(event) => setTitle(event.target.value)} aria-label="회차 제목" readOnly={readOnly} />
             <div className="writing-meta">
               <span className={`save-state save-indicator-v2 ${saveState}`}>{saveState === "saving" ? "저장 중" : saveState === "error" ? "저장 실패" : "저장됨"}</span>
-              <span>{content.length.toLocaleString()}자</span>
-              {!readOnly && <button className="icon-command" title="회차를 위로 이동" onClick={() => void moveChapter(-1)} disabled={active.order === 0}>↑</button>}
-              {!readOnly && <button className="icon-command" title="회차를 아래로 이동" onClick={() => void moveChapter(1)} disabled={active.order === project.manuscripts.length - 1}>↓</button>}
-              {!readOnly && <button className="icon-command danger" title="회차 삭제" onClick={() => void removeChapter()}>×</button>}
             </div>
           </div>
           <div className="manuscript-pane-host">
             <div
               ref={paneRef}
               className="manuscript-pane"
-              style={{ width: `min(100%, ${paneWidth}px)`, height: `${paneHeight}px` }}
+              style={{ width: `min(100%, ${paneWidth}px)` }}
             >
               <ManuscriptToolbar
                 editor={editor}
@@ -852,10 +809,7 @@ export function ManuscriptEditor({
                 <EditorContent editor={editor} className="manuscript-editor manuscript-editor-v2 tiptap-manuscript" id="manuscript-editor" aria-label="원고 편집기" />
               </div>
               {!readOnly && (
-                <>
-                  <button type="button" className="manuscript-resize-handle manuscript-resize-e" aria-label="작성면 너비 조절" onPointerDown={(event) => startResize("width", event)} />
-                  <button type="button" className="manuscript-resize-handle manuscript-resize-s" aria-label="작성면 높이 조절" onPointerDown={(event) => startResize("height", event)} />
-                </>
+                <button type="button" className="manuscript-resize-handle manuscript-resize-e" aria-label="작성면 너비 조절" onPointerDown={startResize} />
               )}
             </div>
           </div>

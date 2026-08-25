@@ -86,6 +86,19 @@ export function Studio() {
   }, [projectId, requestedChapterId, router, search]);
 
   useEffect(() => {
+    if (!search.panel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
+      window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
+      if (pushed) router.back();
+      else go({ search: { panel: null } }, "replace");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [go, projectId, router, search.panel]);
+
+  useEffect(() => {
     if (!session.canAccess) return;
     let cancelled = false;
     setLoadError("");
@@ -252,21 +265,6 @@ export function Studio() {
         <DockTabs panel={search.panel} onPanel={setPanel} />
       )}
 
-      {showDockSheet && search.panel && (
-        <Dock
-          project={project}
-          setProject={setProject}
-          panel={search.panel}
-          onPanel={setPanel}
-          busy={busy}
-          setBusy={setBusy}
-          flash={flash}
-          readOnly={readOnly}
-          draft={draft}
-          onOpenSources={() => setSourcesOpen(true)}
-        />
-      )}
-
       {chapterMenu && (
         <div className="studio-popover">
           <ChapterList
@@ -294,36 +292,55 @@ export function Studio() {
         </div>
       )}
 
-      <div className={`studio-body ${showList ? "has-list" : ""}`}>
-        {showList && (
-          <ChapterList
-            project={project}
-            activeId={requestedChapterId || ""}
-            readOnly={readOnly}
-            onSelect={(id) => go({ chapterId: id }, "push")}
-            onAdd={() => void addChapter()}
-            flash={flash}
-            setProject={setProject}
-            onOpenInbox={() => setInbox(true)}
-            onDeleted={(chapterId) => go({ chapterId }, "push")}
-          />
+      <div className="studio-main">
+        {showDockSheet && search.panel && (
+          <div className="studio-dock-overlay">
+            <button type="button" className="studio-dock-scrim" aria-label="곁창 닫기" onClick={() => setPanel(null)} />
+            <Dock
+              project={project}
+              setProject={setProject}
+              panel={search.panel}
+              onPanel={setPanel}
+              busy={busy}
+              setBusy={setBusy}
+              flash={flash}
+              readOnly={readOnly}
+              draft={draft}
+              onOpenSources={() => setSourcesOpen(true)}
+            />
+          </div>
         )}
-        <div className="manuscript-workspace manuscript-workspace-v2">
-          <ManuscriptEditor
-            project={project}
-            setProject={setProject}
-            chapterId={requestedChapterId}
-            onChapterChange={(id) => go({ chapterId: id }, "push")}
-            onAddChapter={() => void addChapter()}
-            busy={busy}
-            setBusy={setBusy}
-            flash={flash}
-            readOnly={readOnly}
-            onOpenInbox={() => setInbox(true)}
-            onDraftChange={setDraft}
-            showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
-            onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
-          />
+        <div className={`studio-body ${showList ? "has-list" : ""}`}>
+          {showList && (
+            <ChapterList
+              project={project}
+              activeId={requestedChapterId || ""}
+              readOnly={readOnly}
+              onSelect={(id) => go({ chapterId: id }, "push")}
+              onAdd={() => void addChapter()}
+              flash={flash}
+              setProject={setProject}
+              onOpenInbox={() => setInbox(true)}
+              onDeleted={(chapterId) => go({ chapterId }, "push")}
+            />
+          )}
+          <div className="manuscript-workspace manuscript-workspace-v2">
+            <ManuscriptEditor
+              project={project}
+              setProject={setProject}
+              chapterId={requestedChapterId}
+              onChapterChange={(id) => go({ chapterId: id }, "push")}
+              onAddChapter={() => void addChapter()}
+              busy={busy}
+              setBusy={setBusy}
+              flash={flash}
+              readOnly={readOnly}
+              onOpenInbox={() => setInbox(true)}
+              onDraftChange={setDraft}
+              showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
+              onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
+            />
+          </div>
         </div>
       </div>
 

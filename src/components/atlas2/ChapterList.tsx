@@ -56,9 +56,6 @@ export function ChapterList({
       </div>
       <div className="chapter-list-body">
         {project.manuscripts.map((chapter) => {
-          const analyzed = chapter.lastAnalyzedRevisionId
-            ? project.manuscriptRevisions.find((revision) => revision.id === chapter.lastAnalyzedRevisionId)
-            : null;
           return (
             <div key={chapter.id} className="chapter-item-row">
               <button
@@ -68,8 +65,7 @@ export function ChapterList({
                 onClick={() => onSelect(chapter.id)}
               >
                 <strong>{chapter.title}</strong>
-                <span>{chapter.content.length.toLocaleString()}자 · {new Date(chapter.updatedAt).toLocaleDateString("ko-KR")}</span>
-                <small>{analyzed ? `분석 v${analyzed.version}` : "분석 전"}</small>
+                <span>{chapter.content.length.toLocaleString()}자</span>
               </button>
               {!readOnly && (
                 <button
@@ -79,7 +75,7 @@ export function ChapterList({
                   aria-label={`${chapter.title} 삭제`}
                   onClick={() => void removeChapter(chapter)}
                 >
-                  삭제
+                  ×
                 </button>
               )}
             </div>
