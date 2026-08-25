@@ -77,7 +77,9 @@ function hasManagedInfraConfig(env) {
 }
 
 export function evaluateProductionGateEnv(env = process.env) {
-  const hasDeepSeek = Boolean(value(env, "DEEPSEEK_API_KEY"));
+  const hasChatProvider = Boolean(
+    value(env, "DEEPSEEK_API_KEY") || value(env, "GEMINI_API_KEY") || value(env, "UPSTAGE_API_KEY")
+  );
   const hasDatabase = validUrl(value(env, "DATABASE_URL"), ["postgres:", "postgresql:"]);
   const hasPgRetrieval = value(env, "ATLAS_RETRIEVAL_MODE") === "postgres";
   const hasPgVector = value(env, "ATLAS_VECTOR_RETRIEVAL_MODE") === "pgvector";
@@ -98,11 +100,11 @@ export function evaluateProductionGateEnv(env = process.env) {
   const requirements = [
     requirement(
       "deepseek-provider-qa",
-      hasDeepSeek ? "pass" : "blocked",
-      hasDeepSeek
-        ? "DeepSeek provider key is configured for live Flash/Pro QA"
-        : "DeepSeek provider key is required for live Flash/Pro QA",
-      hasDeepSeek ? {} : { missingEnv: ["DEEPSEEK_API_KEY"] }
+      hasChatProvider ? "pass" : "blocked",
+      hasChatProvider
+        ? "Chat LLM key is configured (Gemini, DeepSeek, or Upstage)"
+        : "At least one chat LLM key is required (GEMINI_API_KEY, DEEPSEEK_API_KEY, or UPSTAGE_API_KEY)",
+      hasChatProvider ? {} : { missingEnv: ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "UPSTAGE_API_KEY"] }
     ),
     requirement(
       "managed-postgres-pgvector",

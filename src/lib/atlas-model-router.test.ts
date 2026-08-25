@@ -6,29 +6,29 @@ import {
 } from "./atlas-model-router";
 
 describe("atlas model router", () => {
-  it("routes hard planning to DeepSeek Pro with Flash as fallback", () => {
+  it("routes hard planning to Gemini 3.1 Pro with DeepSeek Flash as last fallback", () => {
     const route = selectModelRoute("global_planning");
 
-    expect(route.primary.provider).toBe("deepseek");
-    expect(route.primary.model).toBe("deepseek-v4-pro");
+    expect(route.primary.provider).toBe("gemini");
+    expect(route.primary.model).toBe("gemini-3.1-pro-preview");
     expect(route.fallback.provider).toBe("deepseek");
     expect(route.fallback.model).toBe("deepseek-v4-flash");
   });
 
-  it("routes logic-heavy continuity audits to DeepSeek reasoning first", () => {
+  it("routes logic-heavy continuity audits to Gemini 3.1 Pro first", () => {
     const route = selectModelRoute("continuity_audit");
 
-    expect(route.primary.provider).toBe("deepseek");
-    expect(route.primary.model).toBe("deepseek-v4-pro");
+    expect(route.primary.provider).toBe("gemini");
+    expect(route.primary.model).toBe("gemini-3.1-pro-preview");
     expect(route.fallback.provider).toBe("deepseek");
     expect(route.fallback.model).toBe("deepseek-v4-flash");
   });
 
-  it("routes project genesis to low-cost DeepSeek flash first", () => {
+  it("routes project genesis to Solar Pro 4 first", () => {
     const route = selectModelRoute("project_genesis");
 
-    expect(route.primary.provider).toBe("deepseek");
-    expect(route.primary.model).toBe("deepseek-v4-flash");
+    expect(route.primary.provider).toBe("upstage");
+    expect(route.primary.model).toBe("solar-pro4");
     expect(route.fallback.provider).toBe("deepseek");
     expect(route.fallback.model).toBe("deepseek-v4-pro");
   });
@@ -274,5 +274,37 @@ describe("atlas model router", () => {
 
     expect(result.provider).toBe("local");
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("calls Gemini 3.1 Pro with reasoning_effort and without DeepSeek thinking", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "gemini response" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 4 }
+    })));
+
+    const result = await invokeRoutedModel({
+      task: "continuity_audit",
+      messages: [{ role: "user", content: "점검" }],
+      env: { GEMINI_API_KEY: "gemini-key" },
+      fetcher
+    });
+
+    expect(result.provider).toBe("gemini");
+    expect(result.model).toBe("gemini-3.1-pro-preview");
+    expect(result.usedFallback).toBe(false);
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer gemini-key" })
+      })
+    );
+    const body = JSON.parse(fetcher.mock.calls[0]?.[1]?.body?.toString() ?? "{}") as {
+      thinking?: unknown;
+      temperature?: number;
+      reasoning_effort?: string;
+    };
+    expect(body.reasoning_effort).toBe("high");
+    expect(body.thinking).toBeUndefined();
+    expect(body.temperature).toBeUndefined();
   });
 });

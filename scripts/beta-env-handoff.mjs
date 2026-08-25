@@ -65,17 +65,13 @@ function r2CredentialConfigured(env) {
 }
 
 function buildProviderGroup(env) {
-  const hasDeepSeek = Boolean(value(env, "DEEPSEEK_API_KEY"));
+  const present = ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "UPSTAGE_API_KEY"].filter((key) => value(env, key));
   return group(
     "provider-keys",
     "Model provider keys",
-    [
-      ...(hasDeepSeek ? [] : ["DEEPSEEK_API_KEY"])
-    ],
-    [
-      ...(hasDeepSeek ? ["DEEPSEEK_API_KEY"] : [])
-    ],
-    ["DeepSeek V4 Flash handles lightweight tasks and V4 Pro handles planning, continuity, and export tasks."]
+    present.length ? [] : ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "UPSTAGE_API_KEY"],
+    present,
+    ["Studio routes extract/overview to Gemini 3.6 Flash, review to Gemini 3.1 Pro, ask/genesis to Solar Pro 4, and sentence assist to DeepSeek Flash. Missing keys fall back along that chain."]
   );
 }
 
@@ -184,7 +180,9 @@ function requiredReady(groups) {
 
 function buildEnvTemplate() {
   return [
+    'GEMINI_API_KEY="replace-with-gemini-key"',
     'DEEPSEEK_API_KEY="replace-with-deepseek-key"',
+    'UPSTAGE_API_KEY="replace-with-upstage-key"',
     'DATABASE_URL="postgresql://..."',
     'ATLAS_RETRIEVAL_MODE="postgres"',
     'ATLAS_VECTOR_RETRIEVAL_MODE="pgvector"',

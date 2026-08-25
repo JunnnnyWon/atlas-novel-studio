@@ -1,41 +1,37 @@
-// DeepSeek (OpenAI-compatible) client with an honest local-fallback signal.
-// Reads DEEPSEEK_API_KEY from process.env, or from the repo `env`/`../env` file
-// so `npm run dev` works without duplicating the secret into .env.local.
+// Multi-provider chat client (Gemini, DeepSeek, Upstage).
+// Keys come from process.env or repo `env` / `../env` / `.env.local`.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import type { ChatProvider } from "./types";
+import {
+  buildChatCompletionBody,
+  CHAT_MODELS,
+  chatProviderForModel,
+  firstAvailableChatCall,
+  getChatApiKey,
+  hasAnyChatKey,
+  isChatModelId,
+  studioTaskChain,
+  type ChatCallSpec,
+  type ChatCompletionBodyOptions,
+  type StudioChatTask,
+} from "./models";
 
-const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
-export const DEEPSEEK_FLASH_MODEL = "deepseek-v4-flash";
-export const DEEPSEEK_PRO_MODEL = "deepseek-v4-pro";
-const MODEL = process.env.ATLAS2_DEEPSEEK_MODEL || DEEPSEEK_FLASH_MODEL;
-const TIMEOUT_MS = Number(process.env.ATLAS2_LLM_TIMEOUT_MS || 45000);
+export {
+  DEEPSEEK_FLASH_MODEL,
+  DEEPSEEK_PRO_MODEL,
+  GEMINI_FLASH_MODEL,
+  GEMINI_PRO_MODEL,
+  SOLAR_PRO_MODEL,
+} from "./models";
 
-let cachedKey: string | null | undefined;
-
-function readEnvFileKey(): string | null {
-  for (const rel of ["env", "../env", ".env.local"]) {
-    try {
-      const raw = readFileSync(join(process.cwd(), rel), "utf8");
-      for (const line of raw.split(/\r?\n/)) {
-        const m = line.match(/^\s*(?:export\s+)?DEEPSEEK_API_KEY\s*=\s*(.+?)\s*$/);
-        if (m) return m[1].replace(/^["']|["']$/g, "");
-      }
-    } catch {
-      // file not present; keep looking
-    }
-  }
-  return null;
-}
-
-export function getApiKey(): string | null {
-  if (cachedKey !== undefined) return cachedKey;
-  cachedKey = process.env.DEEPSEEK_API_KEY?.trim() || readEnvFileKey();
-  return cachedKey;
-}
+const TIMEOUT_MS = Number(process.env.ATLAS2_LLM_TIMEOUT_MS || 120000);
 
 export function hasLlm(): boolean {
-  return Boolean(getApiKey());
+  return hasAnyChatKey();
+}
+
+export function hasLlmFor(task: StudioChatTask): boolean {
+  return Boolean(firstAvailableChatCall(studioTaskChain(task)));
 }
 
 export type LlmMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -45,25 +41,59 @@ export type LlmResult =
       ok: true;
       content: string;
       model: string;
+      provider: ChatProvider;
       latencyMs: number;
       usage?: { promptTokens?: number; completionTokens?: number };
     }
   | { ok: false; reason: string };
 
-export type LlmOptions = {
-  json?: boolean;
-  maxTokens?: number;
-  temperature?: number;
-  model?: typeof DEEPSEEK_FLASH_MODEL | typeof DEEPSEEK_PRO_MODEL;
-  thinking?: "enabled" | "disabled";
+export type LlmOptions = ChatCompletionBodyOptions & {
+  task?: StudioChatTask;
+  model?: string;
   timeoutMs?: number;
+  requireKeys?: string[];
 };
 
-export async function callLlm(
-  messages: LlmMessage[],
-  options: LlmOptions = {}
-): Promise<LlmResult> {
-  const key = getApiKey();
+function resolveCalls(options: LlmOptions): ChatCallSpec[] {
+  if (options.model && isChatModelId(options.model)) {
+    const chain = options.task ? studioTaskChain(options.task) : [];
+    const fromTask = chain.find((step) => step.id === options.model);
+    const spec = fromTask ?? { ...CHAT_MODELS[options.model] };
+    return getChatApiKey(spec.provider) ? [spec] : [];
+  }
+  const chain = studioTaskChain(options.task ?? "assist");
+  return chain.filter((spec) => Boolean(getChatApiKey(spec.provider)));
+}
+
+function messageContent(payload: {
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ text?: string; type?: string }> | Record<string, unknown> | null;
+      reasoning?: string;
+    };
+  }>;
+}): string {
+  const message = payload.choices?.[0]?.message;
+  const content = message?.content;
+  if (typeof content === "string" && content.trim()) return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === "string" ? part : part.text || ""))
+      .join("")
+      .trim();
+  }
+  if (content && typeof content === "object") {
+    try {
+      return JSON.stringify(content);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+async function requestChat(spec: ChatCallSpec, messages: LlmMessage[], options: LlmOptions): Promise<LlmResult> {
+  const key = getChatApiKey(spec.provider);
   if (!key) return { ok: false, reason: "no-api-key" };
 
   const controller = new AbortController();
@@ -73,21 +103,13 @@ export async function callLlm(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
   try {
-    const response = await fetch(DEEPSEEK_URL, {
+    const response = await fetch(spec.endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${key}`,
       },
-      body: JSON.stringify({
-        model: options.model || MODEL,
-        messages,
-        thinking: { type: options.thinking || "disabled" },
-        max_tokens: options.maxTokens ?? 1600,
-        temperature: options.temperature ?? 0.4,
-        stream: false,
-        ...(options.json ? { response_format: { type: "json_object" } } : {}),
-      }),
+      body: JSON.stringify(buildChatCompletionBody(spec, messages, options)),
       signal: controller.signal,
     });
 
@@ -101,13 +123,15 @@ export async function callLlm(
       model?: string;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    const content = data.choices?.[0]?.message?.content?.trim();
+    const content = messageContent(data);
     if (!content) return { ok: false, reason: "empty-content" };
 
+    const model = data.model || spec.id;
     return {
       ok: true,
       content,
-      model: data.model || options.model || MODEL,
+      model,
+      provider: chatProviderForModel(model) ?? spec.provider,
       latencyMs: Date.now() - startedAt,
       usage: {
         promptTokens: data.usage?.prompt_tokens,
@@ -122,7 +146,44 @@ export async function callLlm(
   }
 }
 
-/** Parse a JSON object out of a model response, tolerating code fences / prose. */
+export async function callLlm(
+  messages: LlmMessage[],
+  options: LlmOptions = {},
+): Promise<LlmResult> {
+  const specs = resolveCalls(options);
+  if (specs.length === 0) return { ok: false, reason: "no-api-key" };
+  const reasons: string[] = [];
+  const wantsJson = Boolean(options.json);
+  for (let index = 0; index < specs.length; index += 1) {
+    const spec = specs[index];
+    const timeoutMs = index === 0
+      ? options.timeoutMs
+      : Math.min(options.timeoutMs ?? TIMEOUT_MS, 45_000);
+    const result = await requestChat(spec, messages, { ...options, timeoutMs });
+    if (!result.ok) {
+      reasons.push(`${spec.id}:${result.reason}`);
+      continue;
+    }
+    if (wantsJson || spec.responseFormat === "json_object") {
+      const parsed = extractJson<Record<string, unknown>>(result.content);
+      if (!parsed || typeof parsed !== "object") {
+        reasons.push(`${spec.id}:invalid-json`);
+        continue;
+      }
+      const missing = (options.requireKeys || []).filter((key) => {
+        const value = parsed[key];
+        return value == null || (key === "candidates" && !Array.isArray(value)) || (key === "issues" && !Array.isArray(value));
+      });
+      if (missing.length > 0) {
+        reasons.push(`${spec.id}:missing:${missing.join(",")}`);
+        continue;
+      }
+    }
+    return result;
+  }
+  return { ok: false, reason: reasons.join(" | ").slice(0, 500) };
+}
+
 export function extractJson<T = unknown>(content: string): T | null {
   const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1] : content;
@@ -131,7 +192,6 @@ export function extractJson<T = unknown>(content: string): T | null {
   const from =
     start === -1 ? startArr : startArr === -1 ? start : Math.min(start, startArr);
   if (from === -1) return null;
-  // Walk to the matching closing bracket.
   const open = candidate[from];
   const close = open === "{" ? "}" : "]";
   let depth = 0;

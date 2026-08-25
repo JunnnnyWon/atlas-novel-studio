@@ -64,8 +64,8 @@ function baseUrlFromEnv(env) {
 }
 
 function localProviderEvidence(env) {
-  if (value(env, "DEEPSEEK_API_KEY")) {
-    return { mode: "external-deepseek-configured" };
+  if (value(env, "GEMINI_API_KEY") || value(env, "DEEPSEEK_API_KEY") || value(env, "UPSTAGE_API_KEY")) {
+    return { mode: "external-chat-configured" };
   }
   return { mode: "local-fallback" };
 }
@@ -152,9 +152,9 @@ export function evaluateLocalDockerGateEnv(inputEnv = process.env) {
     requirement(
       "local-model-provider",
       "pass",
-      value(env, "DEEPSEEK_API_KEY")
-        ? "DeepSeek model key is available for optional local live checks"
-        : "Local fallback is available; a DeepSeek key is optional for local Docker acceptance",
+      value(env, "GEMINI_API_KEY") || value(env, "DEEPSEEK_API_KEY") || value(env, "UPSTAGE_API_KEY")
+        ? "Chat LLM key is available for optional local live checks"
+        : "Local fallback is available; a chat LLM key is optional for local Docker acceptance",
       { evidence: localProviderEvidence(env) }
     )
   ];

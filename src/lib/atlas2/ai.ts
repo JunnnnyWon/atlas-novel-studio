@@ -4,7 +4,9 @@
 // This is the core fix for audit finding A1: the model's output IS the result
 // (not a discarded cosmetic note). `fallback: true` is surfaced honestly to the UI.
 
-import { callLlm, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRO_MODEL, extractJson, hasLlm } from "./llm";
+import { callLlm, extractJson, hasLlmFor } from "./llm";
+import { chatProviderForModel, firstAvailableChatCall, studioTaskChain } from "./models";
+import type { ChatProvider, Provider } from "./types";
 import {
   classifyCanonSentence,
   contextFallback,
@@ -63,6 +65,17 @@ function clamp01(value: unknown, fallback: number): number {
   return Math.min(1, Math.max(0, n));
 }
 
+function chatProviderOf(result: { provider?: string; model?: string }): ChatProvider {
+  if (result.provider === "gemini" || result.provider === "upstage" || result.provider === "deepseek") {
+    return result.provider;
+  }
+  return chatProviderForModel(result.model || "") ?? "deepseek";
+}
+
+function extractRouteProvider(): Provider {
+  return firstAvailableChatCall(studioTaskChain("extract"))?.provider ?? "local";
+}
+
 function asStringArray(value: unknown, limit = 8): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, limit);
@@ -70,13 +83,13 @@ function asStringArray(value: unknown, limit = 8): string[] {
 
 // --- Genesis -----------------------------------------------------------------
 
-export type GenesisRun = { result: GenesisResult; provider: "deepseek" | "local"; fallback: boolean };
+export type GenesisRun = { result: GenesisResult; provider: Provider; fallback: boolean };
 
 export async function runGenesis(topic: string): Promise<GenesisRun> {
   const fallback = () => ({ result: genesisFallback(topic), provider: "local" as const, fallback: true });
-  if (!hasLlm()) return fallback();
+  if (!hasLlmFor("genesis")) return fallback();
 
-  const res = await callLlm(genesisMessages(topic), { json: true, temperature: 0.6, maxTokens: 1400 });
+  const res = await callLlm(genesisMessages(topic), { task: "genesis", json: true, temperature: 0.6, maxTokens: 1400, timeoutMs: 90_000, requireKeys: ["logline"] });
   if (!res.ok) return fallback();
   const parsed = extractJson<Partial<GenesisResult>>(res.content);
   if (!parsed || typeof parsed.logline !== "string") return fallback();
@@ -105,7 +118,7 @@ export async function runGenesis(topic: string): Promise<GenesisRun> {
       characters: characters.length ? characters : base.characters,
       episodeSeeds: episodeSeeds.length ? episodeSeeds : base.episodeSeeds,
     },
-    provider: "deepseek",
+    provider: chatProviderOf(res),
     fallback: false,
   };
 }
@@ -115,16 +128,17 @@ export type OverviewSuggestionRun =
   | { ok: false; reason: string };
 
 export async function runManuscriptOverview(project: Project): Promise<OverviewSuggestionRun> {
-  if (!hasLlm()) return { ok: false, reason: "AI 개요 도우미가 연결되지 않았습니다." };
+  if (!hasLlmFor("overview")) return { ok: false, reason: "AI 개요 도우미가 연결되지 않았습니다." };
   if (project.manuscripts.every((chapter) => chapter.content.trim().length < 10)) {
     return { ok: false, reason: "개요를 제안할 원고가 충분하지 않습니다." };
   }
   const response = await callLlm(manuscriptOverviewMessages(project), {
+    task: "overview",
     json: true,
     temperature: 0.25,
     maxTokens: 2400,
-    model: DEEPSEEK_PRO_MODEL,
-    thinking: "enabled",
+    timeoutMs: 90_000,
+    requireKeys: ["logline", "premise"],
   });
   if (!response.ok) return { ok: false, reason: "AI 개요 제안 요청에 실패했습니다." };
   const parsed = extractJson<Record<string, unknown>>(response.content);
@@ -166,7 +180,7 @@ export async function runManuscriptOverview(project: Project): Promise<OverviewS
       characters,
       episodeSeeds,
       sourceChapters: chapterByNumber.map((chapter) => ({ chapterId: chapter.id, version: chapter.version })),
-      provider: "deepseek",
+      provider: chatProviderOf(response),
       generatedAt: Date.now(),
     },
   };
@@ -176,7 +190,7 @@ export async function runManuscriptOverview(project: Project): Promise<OverviewS
 
 export type ExtractRun = {
   candidates: CanonCandidate[];
-  provider: "deepseek" | "local";
+  provider: Provider;
   fallback: boolean;
   fallbackReason?: string;
 };
@@ -186,7 +200,7 @@ export type ExtractRun = {
 const EXTRACT_CHUNK_CHARS = 6000;
 const EXTRACT_MAX_CHUNKS = 100;
 const EXTRACT_CONCURRENCY = 4;
-const EXTRACT_TIMEOUT_MS = 35_000;
+const EXTRACT_TIMEOUT_MS = Number(process.env.ATLAS2_EXTRACT_TIMEOUT_MS || 90000);
 
 function candidateMatchesEvidenceKind(
   kind: CanonKind,
@@ -236,10 +250,11 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
     fallbackReason,
   });
   if (source.spans.length === 0) {
-    return { candidates: [], provider: hasLlm() ? "deepseek" : "local", fallback: !hasLlm(),
-      ...(!hasLlm() ? { fallbackReason: "no-api-key" } : {}) };
+    const provider = extractRouteProvider();
+    return { candidates: [], provider, fallback: provider === "local",
+      ...(provider === "local" ? { fallbackReason: "no-api-key" } : {}) };
   }
-  if (!hasLlm()) return fallback("no-api-key");
+  if (!hasLlmFor("extract")) return fallback("no-api-key");
 
   const spanIds = new Set(source.spans.map((s) => s.id));
   const sourceSpans = new Map(source.spans.map((span) => [span.id, span]));
@@ -248,14 +263,13 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
   const windowResults = await mapConcurrent(windows, EXTRACT_CONCURRENCY, async (win) => {
     const response = await callLlm(
       extractMessages(source.label, win.map((s) => ({ id: s.id, text: s.text }))),
-      { json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS,
-        model: DEEPSEEK_FLASH_MODEL, thinking: "disabled" }
+      { task: "extract", json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS, requireKeys: ["candidates"] }
     );
-    if (!response.ok) return { rows: null, reason: response.reason };
+    if (!response.ok) return { rows: null, reason: response.reason, provider: undefined as ChatProvider | undefined, model: undefined as string | undefined };
     const parsed = extractJson<{ candidates?: unknown[] }>(response.content);
     return parsed && Array.isArray(parsed.candidates)
-      ? { rows: parsed.candidates, reason: null }
-      : { rows: null, reason: "invalid-json-or-candidates" };
+      ? { rows: parsed.candidates, reason: null, provider: chatProviderOf(response), model: response.model }
+      : { rows: null, reason: "invalid-json-or-candidates", provider: undefined, model: undefined };
   });
   const collected: CanonCandidate[] = [];
   const successfulWindows = windowResults.filter((result) => result.rows !== null);
@@ -276,6 +290,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
       if (evidence.length === 0 || !candidateMatchesEvidenceKind(kind, evidence, sourceSpans)) continue;
       const title = sanitizeCanonTitle(typeof c.title === "string" ? c.title : "", statement);
       if (!isAcceptableExtractCandidate({ kind, title, statement })) continue;
+      const origin = result.provider ?? extractRouteProvider();
       collected.push({
         id: newId("cand"),
         kind,
@@ -284,10 +299,10 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
         detail: typeof c.detail === "string" && c.detail.trim() ? c.detail.trim().slice(0, 300) : undefined,
         tags: asStringArray(c.tags, 5),
         confidence: clamp01(c.confidence, 0.7),
-        confidenceSource: "deepseek",
+        confidenceSource: origin,
         evidence,
         status: "pending",
-        origin: "deepseek",
+        origin,
         createdAt: now,
         updatedAt: now,
       });
@@ -295,10 +310,13 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
   }
 
   // No window succeeded → deterministic fallback. Some succeeded but empty → keep empty (not an error).
+  const usedModel = successfulWindows.find((result) => result.model)?.model
+    ?? firstAvailableChatCall(studioTaskChain("extract"))?.id
+    ?? "extract";
   if (successfulWindows.length === 0) {
     const reason = failedReasons.join(",").slice(0, 500) || "all-windows-failed";
     console.warn("[atlas2.extract] local fallback", {
-      model: DEEPSEEK_FLASH_MODEL,
+      model: usedModel,
       reason,
       windows: windows.length,
       successfulWindows: 0,
@@ -307,7 +325,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
   }
   if (failedReasons.length > 0) {
     console.warn("[atlas2.extract] partial model response", {
-      model: DEEPSEEK_FLASH_MODEL,
+      model: usedModel,
       failedWindows: failedReasons.length,
       successfulWindows: successfulWindows.length,
       windows: windows.length,
@@ -325,7 +343,9 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
     candidates.push(c);
     if (candidates.length >= 250) break;
   }
-  return { candidates, provider: "deepseek", fallback: false };
+  const provider = successfulWindows.find((result) => result.provider)?.provider
+    ?? extractRouteProvider();
+  return { candidates, provider, fallback: false };
 }
 
 // --- Context Q&A -------------------------------------------------------------
@@ -334,7 +354,7 @@ export type ContextRun = {
   answer: string;
   citations: ContextCitation[];
   uncertainty?: string;
-  provider: "deepseek" | "local";
+  provider: Provider;
   fallback: boolean;
   retrievalMode: RetrievalMode;
 };
@@ -348,12 +368,15 @@ export async function runContext(project: Project, question: string): Promise<Co
     const f = contextFallback(canonHits, spanHits);
     return { ...f, provider: "local", fallback: true, retrievalMode: mode };
   };
-  if (!hasLlm()) return fallback();
+  if (!hasLlmFor("context")) return fallback();
 
   const res = await callLlm(contextMessages(question, canonHits, spanHits), {
+    task: "context",
     json: true,
     temperature: 0.3,
     maxTokens: 1400,
+    timeoutMs: 90_000,
+    requireKeys: ["answer"],
   });
   if (!res.ok) return fallback();
   const parsed = extractJson<{ answer?: string; citations?: unknown[]; uncertainty?: string }>(res.content);
@@ -378,7 +401,7 @@ export async function runContext(project: Project, question: string): Promise<Co
     answer: parsed.answer.trim(),
     citations,
     uncertainty: typeof parsed.uncertainty === "string" && parsed.uncertainty.trim() ? parsed.uncertainty.trim() : undefined,
-    provider: "deepseek",
+    provider: chatProviderOf(res),
     fallback: false,
     retrievalMode: mode,
   };
@@ -389,7 +412,7 @@ export async function runContext(project: Project, question: string): Promise<Co
 export type ReviewRun = {
   issues: ReviewIssue[];
   summary: string;
-  provider: "deepseek" | "local";
+  provider: Provider;
   fallback: boolean;
 };
 
@@ -398,15 +421,16 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     const f = reviewFallback(project, draftLabel, draft);
     return { ...f, provider: "local", fallback: true };
   };
-  if (!hasLlm() || draft.trim().length < 10) return fallback();
+  if (!hasLlmFor("review") || draft.trim().length < 10) return fallback();
 
   const approvedIds = new Set(project.candidates.filter((c) => c.status === "approved").map((c) => c.id));
   const res = await callLlm(reviewMessages(project, draftLabel, draft), {
+    task: "review",
     json: true,
     temperature: 0.2,
     maxTokens: 3200,
-    model: DEEPSEEK_PRO_MODEL,
-    thinking: "enabled",
+    timeoutMs: 90_000,
+    requireKeys: ["issues"],
   });
   if (!res.ok) return fallback();
   const parsed = extractJson<{ summary?: string; issues?: unknown[] }>(res.content);
@@ -434,7 +458,7 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     typeof parsed.summary === "string" && parsed.summary.trim()
       ? parsed.summary.trim()
       : `${issues.length}건의 검수 항목을 찾았습니다.`;
-  return { issues, summary, provider: "deepseek", fallback: false };
+  return { issues, summary, provider: chatProviderOf(res), fallback: false };
 }
 
 // --- Selection-based manuscript assistance ---------------------------------
@@ -458,7 +482,7 @@ export async function runManuscriptAssist(input: {
     available: false,
   });
 
-  if (!hasLlm()) {
+  if (!hasLlmFor("assist")) {
     if (input.action !== "canon-check") {
       return unavailable("AI 편집 도우미가 연결되지 않아 문장 대안을 만들 수 없습니다.");
     }
@@ -481,9 +505,12 @@ export async function runManuscriptAssist(input: {
   }
 
   const response = await callLlm(manuscriptAssistMessages(input), {
+    task: "assist",
     json: true,
     temperature: 0.35,
     maxTokens: 1200,
+    timeoutMs: 60_000,
+    requireKeys: ["diagnosis"],
   });
   if (!response.ok) return unavailable("AI 편집 요청에 실패했습니다. 원문은 변경되지 않았습니다.");
   const parsed = extractJson<{ diagnosis?: string; alternatives?: unknown[]; canonEvidence?: unknown[] }>(response.content);
@@ -502,7 +529,7 @@ export async function runManuscriptAssist(input: {
     diagnosis: parsed.diagnosis.trim(),
     alternatives,
     canonEvidence,
-    provider: "deepseek",
+    provider: chatProviderOf(response),
     available: true,
   };
 }

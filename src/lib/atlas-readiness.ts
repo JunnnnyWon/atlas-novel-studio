@@ -276,7 +276,9 @@ function oidcCheck(env: ReadinessEnv, target: AtlasReadinessTarget): AtlasReadin
 }
 
 function modelProviderCheck(env: ReadinessEnv, target: AtlasReadinessTarget): AtlasReadinessCheck {
-  const hasDeepSeek = Boolean(value(env, "DEEPSEEK_API_KEY"));
+  const hasChatKey = Boolean(
+    value(env, "DEEPSEEK_API_KEY") || value(env, "GEMINI_API_KEY") || value(env, "UPSTAGE_API_KEY")
+  );
   const invalidEnv = invalidPositiveIntegerEnv(env, [
     "ATLAS_MAX_AGENT_INPUT_BYTES",
     "ATLAS_MAX_CONTEXT_QUERY_BYTES",
@@ -290,21 +292,21 @@ function modelProviderCheck(env: ReadinessEnv, target: AtlasReadinessTarget): At
       return fail("model-provider", "demo model provider configuration has invalid optional values", undefined, invalidEnv);
     }
 
-    return hasDeepSeek
-      ? pass("model-provider", "demo DeepSeek model provider configured")
+    return hasChatKey
+      ? pass("model-provider", "demo chat model provider configured")
       : warn("model-provider", "demo is using deterministic local model fallback");
   }
 
   if (target !== "production") {
     return invalidEnv.length > 0
       ? warn("model-provider", "model provider configuration has invalid optional values")
-      : pass("model-provider", hasDeepSeek ? "DeepSeek model provider configured" : "development can use local model fallback");
+      : pass("model-provider", hasChatKey ? "chat model provider configured" : "development can use local model fallback");
   }
 
-  const missingEnv = hasDeepSeek ? [] : ["DEEPSEEK_API_KEY"];
+  const missingEnv = hasChatKey ? [] : ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "UPSTAGE_API_KEY"];
   return missingEnv.length === 0 && invalidEnv.length === 0
-    ? pass("model-provider", "DeepSeek Flash/Pro provider configured")
-    : fail("model-provider", "production requires DeepSeek with valid rate limits", missingEnv, invalidEnv);
+    ? pass("model-provider", "chat model provider configured")
+    : fail("model-provider", "production requires at least one chat LLM key with valid rate limits", missingEnv, invalidEnv);
 }
 
 function sourceAssetsCheck(env: ReadinessEnv, target: AtlasReadinessTarget): AtlasReadinessCheck {

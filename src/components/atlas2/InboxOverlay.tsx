@@ -152,7 +152,7 @@ function CandidateCard({
         </div>
       )}
       <div className="cand-foot">
-        <span className="candidate-origin">{cand.origin === "deepseek" ? "AI 추출" : "간편 모드 · 문장 규칙으로 발견"} · 근거 {cand.evidence.length}개</span>
+        <span className="candidate-origin">{cand.origin === "local" ? "간편 모드 · 문장 규칙으로 발견" : "AI 추출"} · 근거 {cand.evidence.length}개</span>
         <div className="btn-row">
           {editing ? (
             <>

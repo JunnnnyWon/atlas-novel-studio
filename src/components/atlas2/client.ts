@@ -47,9 +47,17 @@ async function downloadExport(id: string, format: "md" | "docx") {
 export type Meta = {
   llm: boolean;
   model: string;
-  provider: "deepseek" | "local";
+  provider: "deepseek" | "gemini" | "upstage" | "local";
   embeddings: boolean;
   embeddingModel: string | null;
+  routes?: {
+    extract: string;
+    context: string;
+    review: string;
+    overview: string;
+    genesis: string;
+    assist: string;
+  };
 };
 
 export type ManuscriptPreview = {

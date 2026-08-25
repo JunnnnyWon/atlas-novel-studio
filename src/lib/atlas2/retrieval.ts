@@ -98,7 +98,7 @@ async function ensureVectors(project: Project): Promise<VecStore | null> {
   }
 
   if (need.length > 0) {
-    const vecs = await embedTexts(need.map((n) => n.text));
+    const vecs = await embedTexts(need.map((n) => n.text), "passage");
     if (!vecs) return null; // embedding failed → signal lexical fallback
     need.forEach((n, i) => {
       store.items[n.id] = { vec: vecs[i], hash: n.hash };
@@ -126,7 +126,7 @@ export async function retrieveHybrid(
   }
 
   const store = await ensureVectors(project);
-  const qvec = store ? await embedOne(query) : null;
+  const qvec = store ? await embedOne(query, "query") : null;
   if (!store || !qvec) {
     return { spanHits: lexSpans.slice(0, kSpans), canonHits: lexCanon.slice(0, kCanon), mode: "lexical" };
   }

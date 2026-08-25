@@ -104,6 +104,19 @@ describe("Atlas deployment readiness", () => {
     expect(report.checks.every((check) => check.status === "pass")).toBe(true);
   });
 
+  it("marks production as ready when only Gemini is configured", () => {
+    const geminiOnly: Record<string, string> = { ...productionEnv };
+    delete geminiOnly.DEEPSEEK_API_KEY;
+    geminiOnly.GEMINI_API_KEY = "gemini-secret";
+
+    const report = evaluateAtlasReadiness(geminiOnly);
+
+    expect(report.status).toBe("ready");
+    expect(report.checks.find((check) => check.id === "model-provider")).toMatchObject({
+      status: "pass"
+    });
+  });
+
   it("marks production as not ready when OIDC URLs are malformed or insecure", () => {
     const insecureOidcEnv = {
       ...productionEnv,

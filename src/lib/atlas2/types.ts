@@ -1,7 +1,8 @@
 // Atlas prototype (atlas2) — clean, genre-neutral data model.
 // No demo-specific proper nouns anywhere in this layer.
 
-export type Provider = "deepseek" | "local";
+export type ChatProvider = "deepseek" | "gemini" | "upstage";
+export type Provider = ChatProvider | "local";
 
 /** A sentence-level evidence span inside a source, with a stable coordinate id. */
 export type SourceSpan = {
@@ -192,7 +193,7 @@ export type OverviewSuggestion = {
   characters: CharacterSeed[];
   episodeSeeds: EpisodeSeed[];
   sourceChapters: Array<{ chapterId: string; version: number }>;
-  provider: "deepseek";
+  provider: Provider;
   generatedAt: number;
 };
 

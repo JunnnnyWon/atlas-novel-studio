@@ -18,7 +18,8 @@ npm run build && npx next start -p 3100
 npm run atlas2:import-worker:run
 ```
 
-- DeepSeek 키는 `atlas-service/env`의 `DEEPSEEK_API_KEY`를 자동으로 읽습니다(별도 `.env.local` 불필요). 기본 모델은 `deepseek-v4-flash`이며 전체 초안 검수처럼 난도가 높은 작업은 `deepseek-v4-pro`를 사용합니다.
+- 채팅 키는 `atlas-service/env`에서 읽습니다. 기능별 1순위는 분석·개요 `gemini-3.6-flash`, 점검 `gemini-3.1-pro-preview`, 물어보기·아이디어 `solar-pro4`, 문장 편집 `deepseek-v4-flash`입니다. 해당 키가 없으면 같은 기능의 다음 모델로 떨어집니다.
+- 의미 검색은 `UPSTAGE_API_KEY`가 있으면 Solar Embedding 2, 없으면 OpenAI 임베딩입니다.
 - 키가 없거나 호출 실패 시 **장르 중립 결정론 폴백**으로 자동 전환되고, UI에 `간편 모드` 배지가 표시됩니다.
 - 작품 데이터는 Postgres(`DATABASE_URL`)가 있으면 테이블에 저장하고, 없으면 `atlas-service/.atlas-data/*.json`에 둡니다. 가져오기 원본 파일은 객체 저장소 또는 `.atlas-data/imports`에 둡니다.
 

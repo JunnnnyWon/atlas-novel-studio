@@ -42,7 +42,8 @@ describe("atlas agent harness", () => {
 
     expect(result.agent).toBe("continuity_review_agent");
     expect(result.canMutateCanon).toBe(false);
-    expect(result.modelRun.route.primary.provider).toBe("deepseek");
+    expect(result.modelRun.route.primary.provider).toBe("gemini");
+    expect(result.modelRun.route.primary.model).toBe("gemini-3.1-pro-preview");
     expect(result.output.kind).toBe("review_issues");
     expect(result.output.data).toEqual(
       expect.arrayContaining([
@@ -81,7 +82,7 @@ describe("atlas agent harness", () => {
     });
 
     expect(result.agent).toBe("scene_simulation_agent");
-    expect(result.modelRun.route.primary).toMatchObject({ provider: "deepseek", model: "deepseek-v4-flash" });
+    expect(result.modelRun.route.primary).toMatchObject({ provider: "gemini", model: "gemini-3.6-flash" });
     expect(result.output.kind).toBe("scene_candidates");
     expect(result.modelRun.provider).toBe("local");
   });
@@ -147,7 +148,7 @@ describe("atlas agent harness", () => {
       model: "deepseek-v4-flash",
       usedFallback: false,
       modelTask: "scene_generation",
-      routePrimary: { provider: "deepseek", model: "deepseek-v4-flash" },
+      routePrimary: { provider: "gemini", model: "gemini-3.6-flash" },
       routeFallback: { provider: "deepseek", model: "deepseek-v4-pro" },
       outputKind: "scene_candidates",
       evidenceCount: 1,
@@ -189,7 +190,7 @@ describe("atlas agent harness", () => {
       usedFallback: false,
       route: {
         task: "scene_generation",
-        primary: { provider: "deepseek", model: "deepseek-v4-flash" },
+        primary: { provider: "gemini", model: "gemini-3.6-flash" },
         fallback: { provider: "deepseek", model: "deepseek-v4-pro" }
       },
       usage: { promptTokens: 20, completionTokens: 7 }

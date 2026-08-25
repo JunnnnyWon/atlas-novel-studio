@@ -1,4 +1,12 @@
 import type { ContextPacket } from "./atlas-engine";
+import type { ChatProvider } from "./atlas2/types";
+import {
+  agentTaskChain,
+  buildChatCompletionBody,
+  CHAT_MODELS,
+  isChatModelId,
+  type ChatCallSpec,
+} from "./atlas2/models";
 
 export type ModelTask =
   | "global_planning"
@@ -9,7 +17,7 @@ export type ModelTask =
   | "reader_signal"
   | "export_package";
 
-export type ModelProvider = "deepseek" | "local";
+export type ModelProvider = ChatProvider | "local";
 
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
@@ -63,58 +71,24 @@ type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 const defaultModelRequestTimeoutMs = 30_000;
 const defaultModelMaxTokens = 2400;
 
-const deepSeekReasoningRoute: ProviderRoute = {
-  provider: "deepseek",
-  model: "deepseek-v4-pro",
-  endpoint: "https://api.deepseek.com/chat/completions",
-  apiKeyEnv: ["DEEPSEEK_API_KEY"],
-  reasoningEffort: "high"
-};
-
-const deepSeekFastRoute: ProviderRoute = {
-  provider: "deepseek",
-  model: "deepseek-v4-flash",
-  endpoint: "https://api.deepseek.com/chat/completions",
-  apiKeyEnv: ["DEEPSEEK_API_KEY"],
-  thinkingMode: "disabled"
-};
-
-const deepSeekProjectGenesisRoute: ProviderRoute = {
-  ...deepSeekFastRoute,
-  reasoningEffort: undefined,
-  thinkingMode: "disabled",
-  responseFormat: "json_object"
-};
+function toProviderRoute(spec: ChatCallSpec): ProviderRoute {
+  return {
+    provider: spec.provider,
+    model: spec.id,
+    endpoint: spec.endpoint,
+    apiKeyEnv: [spec.apiKeyEnv],
+    reasoningEffort: spec.reasoningEffort === "minimal" ? "low" : spec.reasoningEffort,
+    thinkingMode: spec.thinking,
+    responseFormat: spec.responseFormat,
+  };
+}
 
 export function selectModelRoute(task: ModelTask): ModelRoute {
-  if (task === "project_genesis") {
-    return {
-      task,
-      primary: deepSeekProjectGenesisRoute,
-      fallback: deepSeekReasoningRoute
-    };
-  }
-
-  if (task === "global_planning" || task === "continuity_audit" || task === "export_package") {
-    return {
-      task,
-      primary: deepSeekReasoningRoute,
-      fallback: deepSeekFastRoute
-    };
-  }
-
-  if (task === "extraction" || task === "reader_signal" || task === "scene_generation") {
-    return {
-      task,
-      primary: deepSeekFastRoute,
-      fallback: deepSeekReasoningRoute
-    };
-  }
-
+  const chain = agentTaskChain(task);
   return {
     task,
-    primary: deepSeekReasoningRoute,
-    fallback: deepSeekFastRoute
+    primary: toProviderRoute(chain[0]),
+    fallback: toProviderRoute(chain[chain.length - 1]),
   };
 }
 
@@ -171,9 +145,15 @@ function modelMaxTokens(env: Env) {
 
 export function estimateModelCostUsd(model: string, usage?: ModelRunResult["usage"]): number {
   if (!usage) return 0;
-  const pricing = model.includes("flash")
-    ? { inputPerMillion: 0.14, outputPerMillion: 0.28 }
-    : { inputPerMillion: 0.435, outputPerMillion: 0.87 };
+  const pricing = model.includes("solar")
+    ? { inputPerMillion: 0.3, outputPerMillion: 1.2 }
+    : model.includes("gemini-3.1-pro")
+      ? { inputPerMillion: 2, outputPerMillion: 12 }
+      : model.includes("gemini")
+        ? { inputPerMillion: 0.75, outputPerMillion: 3.75 }
+        : model.includes("flash")
+          ? { inputPerMillion: 0.14, outputPerMillion: 0.28 }
+          : { inputPerMillion: 0.435, outputPerMillion: 0.87 };
 
   return Number((
     usage.promptTokens / 1_000_000 * pricing.inputPerMillion +
@@ -236,6 +216,19 @@ function localFallback(
   };
 }
 
+function specFromRoute(provider: ProviderRoute): ChatCallSpec {
+  const base = isChatModelId(provider.model) ? CHAT_MODELS[provider.model] : undefined;
+  if (!base) {
+    throw new Error(`unknown chat model ${provider.model}`);
+  }
+  return {
+    ...base,
+    thinking: provider.thinkingMode,
+    reasoningEffort: provider.reasoningEffort === "max" ? "high" : provider.reasoningEffort,
+    responseFormat: provider.responseFormat === "json_object" ? "json_object" : undefined,
+  };
+}
+
 async function callProvider(input: {
   provider: ProviderRoute;
   messages: ChatMessage[];
@@ -246,21 +239,13 @@ async function callProvider(input: {
 }): Promise<ModelRunResult> {
   const startedAt = Date.now();
   const controller = new AbortController();
-  const thinkingType = input.provider.thinkingMode ?? "enabled";
-  const body: Record<string, unknown> = {
-    model: input.provider.model,
-    messages: input.messages,
-    thinking: { type: thinkingType },
-    max_tokens: input.maxTokens,
-    stream: false
-  };
-
-  if (thinkingType !== "disabled" && input.provider.reasoningEffort) {
-    body.reasoning_effort = input.provider.reasoningEffort;
-  }
-  if (input.provider.responseFormat) {
-    body.response_format = { type: input.provider.responseFormat };
-  }
+  const spec = specFromRoute(input.provider);
+  const body = buildChatCompletionBody(spec, input.messages, {
+    maxTokens: input.maxTokens,
+    json: input.provider.responseFormat === "json_object",
+    thinking: input.provider.thinkingMode,
+    reasoningEffort: input.provider.reasoningEffort === "max" ? "high" : input.provider.reasoningEffort,
+  });
 
   const response = await new Promise<Response>((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -338,50 +323,31 @@ export async function invokeRoutedModel(input: {
   timeoutMs?: number;
 }): Promise<ModelRunResult> {
   const route = selectModelRoute(input.task);
+  const chain = agentTaskChain(input.task).map(toProviderRoute);
   const env = input.env ?? currentEnv();
   const fetcher = input.fetcher ?? fetch;
   const timeoutMs = modelRequestTimeoutMs(env, input.timeoutMs);
   const maxTokens = modelMaxTokens(env);
   const attempts: NonNullable<ModelRunResult["telemetry"]>["attempts"] = [];
 
-  const primaryKey = envValue(env, route.primary.apiKeyEnv);
-  if (primaryKey) {
+  for (const provider of chain) {
+    const apiKey = envValue(env, provider.apiKeyEnv);
+    if (!apiKey) continue;
     try {
       const result = await callProvider({
-        provider: route.primary,
+        provider,
         messages: input.messages,
-        apiKey: primaryKey,
+        apiKey,
         fetcher,
         timeoutMs,
         maxTokens
       });
-      return { ...result, route };
+      const usedFallback = attempts.length > 0;
+      return mergeTelemetry({ ...result, usedFallback, route }, attempts);
     } catch (error) {
-      attempts.push(failureAttempt(route.primary, error));
-      const fallbackKey = envValue(env, route.fallback.apiKeyEnv);
-      if (!fallbackKey) {
-        return localFallback(route, error instanceof Error ? error.message : "provider failed", attempts);
-      }
+      attempts.push(failureAttempt(provider, error));
     }
   }
 
-  const fallbackKey = envValue(env, route.fallback.apiKeyEnv);
-  if (fallbackKey) {
-    try {
-      const result = await callProvider({
-        provider: route.fallback,
-        messages: input.messages,
-        apiKey: fallbackKey,
-        fetcher,
-        timeoutMs,
-        maxTokens
-      });
-      return mergeTelemetry({ ...result, usedFallback: true, route }, attempts);
-    } catch (error) {
-      attempts.push(failureAttempt(route.fallback, error));
-      return localFallback(route, error instanceof Error ? error.message : "fallback provider failed", attempts);
-    }
-  }
-
-  return localFallback(route, undefined, attempts);
+  return localFallback(route, attempts.at(-1)?.error, attempts);
 }

@@ -1,48 +1,71 @@
-// OpenAI embeddings (text-embedding-3-small) with an honest lexical fallback.
-// Reads OPENAI_API_KEY from process.env or the repo `env` file, same as the
-// DeepSeek client. When no key is present, hasEmbeddings() is false and callers
-// fall back to lexical retrieval — the app keeps working with zero config.
+// Semantic embeddings: Upstage Solar Embedding 2 first, OpenAI as fallback.
+// Keys come from process.env or the repo `env` files. When none are present,
+// hasEmbeddings() is false and callers fall back to lexical retrieval.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readRepoEnv } from "./env-file";
 
 const OPENAI_URL = "https://api.openai.com/v1/embeddings";
-export const EMBEDDING_MODEL = process.env.ATLAS2_EMBEDDING_MODEL || "text-embedding-3-small";
+const UPSTAGE_URL = "https://api.upstage.ai/v1/embeddings";
+const UPSTAGE_QUERY_MODEL = "solar-embedding-2-query";
+const UPSTAGE_PASSAGE_MODEL = "solar-embedding-2-passage";
+const UPSTAGE_FAMILY = "solar-embedding-2";
+const OPENAI_DEFAULT_MODEL = "text-embedding-3-small";
 const TIMEOUT_MS = Number(process.env.ATLAS2_EMBED_TIMEOUT_MS || 45000);
-const BATCH = 256; // OpenAI accepts arrays; keep requests bounded
-const MAX_CHARS = 8000; // guard against the 8191-token input cap
+const BATCH = 32;
+const MAX_CHARS = 8000;
 
-let cachedKey: string | null | undefined;
+export type EmbeddingRole = "query" | "passage";
+export type EmbeddingProvider = "upstage" | "openai";
 
-function readEnvFileKey(): string | null {
-  for (const rel of ["env", "../env", ".env.local"]) {
-    try {
-      const raw = readFileSync(join(process.cwd(), rel), "utf8");
-      for (const line of raw.split(/\r?\n/)) {
-        const m = line.match(/^\s*(?:export\s+)?OPENAI_API_KEY\s*=\s*(.+?)\s*$/);
-        if (m) return m[1].replace(/^["']|["']$/g, "");
-      }
-    } catch {
-      // not present; keep looking
-    }
+type EmbeddingConfig = {
+  provider: EmbeddingProvider;
+  key: string;
+  family: string;
+};
+
+function embeddingConfig(): EmbeddingConfig | null {
+  const forced = process.env.ATLAS2_EMBEDDING_PROVIDER?.trim().toLowerCase();
+  const upstageKey = readRepoEnv("UPSTAGE_API_KEY");
+  const openaiKey = readRepoEnv("OPENAI_API_KEY");
+  const openaiModel = process.env.ATLAS2_EMBEDDING_MODEL?.trim() || OPENAI_DEFAULT_MODEL;
+
+  if (forced === "openai" && openaiKey) {
+    return { provider: "openai", key: openaiKey, family: openaiModel };
   }
+  if (forced === "upstage" && upstageKey) {
+    return { provider: "upstage", key: upstageKey, family: UPSTAGE_FAMILY };
+  }
+  if (upstageKey) return { provider: "upstage", key: upstageKey, family: UPSTAGE_FAMILY };
+  if (openaiKey) return { provider: "openai", key: openaiKey, family: openaiModel };
   return null;
 }
 
-export function getEmbedKey(): string | null {
-  if (cachedKey !== undefined) return cachedKey;
-  cachedKey = process.env.OPENAI_API_KEY?.trim() || readEnvFileKey();
-  return cachedKey;
-}
+export const EMBEDDING_MODEL = embeddingConfig()?.family
+  ?? process.env.ATLAS2_EMBEDDING_MODEL
+  ?? OPENAI_DEFAULT_MODEL;
 
 export function hasEmbeddings(): boolean {
-  return Boolean(getEmbedKey());
+  return Boolean(embeddingConfig());
+}
+
+function modelFor(config: EmbeddingConfig, role: EmbeddingRole): string {
+  if (config.provider === "upstage") {
+    return role === "query" ? UPSTAGE_QUERY_MODEL : UPSTAGE_PASSAGE_MODEL;
+  }
+  return config.family;
+}
+
+function endpointFor(config: EmbeddingConfig): string {
+  return config.provider === "upstage" ? UPSTAGE_URL : OPENAI_URL;
 }
 
 /** Embed a batch of texts. Returns null on missing key / any failure. */
-export async function embedTexts(texts: string[]): Promise<number[][] | null> {
-  const key = getEmbedKey();
-  if (!key) return null;
+export async function embedTexts(
+  texts: string[],
+  role: EmbeddingRole = "passage",
+): Promise<number[][] | null> {
+  const config = embeddingConfig();
+  if (!config) return null;
   if (texts.length === 0) return [];
 
   const out: number[][] = [];
@@ -51,10 +74,10 @@ export async function embedTexts(texts: string[]): Promise<number[][] | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(OPENAI_URL, {
+      const res = await fetch(endpointFor(config), {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: EMBEDDING_MODEL, input: chunk }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` },
+        body: JSON.stringify({ model: modelFor(config, role), input: chunk }),
         signal: controller.signal,
       });
       if (!res.ok) return null;
@@ -71,12 +94,12 @@ export async function embedTexts(texts: string[]): Promise<number[][] | null> {
   return out;
 }
 
-export async function embedOne(text: string): Promise<number[] | null> {
-  const rows = await embedTexts([text]);
+export async function embedOne(text: string, role: EmbeddingRole = "query"): Promise<number[] | null> {
+  const rows = await embedTexts([text], role);
   return rows ? rows[0] : null;
 }
 
-/** Cosine similarity. OpenAI vectors are unit-normalized, so this ~= dot product. */
+/** Cosine similarity. Unit-normalized vectors make this ~= dot product. */
 export function cosine(a: number[], b: number[]): number {
   const n = Math.min(a.length, b.length);
   let dot = 0;

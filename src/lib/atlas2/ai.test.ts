@@ -3,15 +3,13 @@ import type { Project, Source } from "./types";
 
 const mocks = vi.hoisted(() => ({
   callLlm: vi.fn(),
-  hasLlm: vi.fn(() => true),
+  hasLlmFor: vi.fn(() => true),
 }));
 
 vi.mock("./llm", () => ({
   callLlm: mocks.callLlm,
-  hasLlm: mocks.hasLlm,
+  hasLlmFor: mocks.hasLlmFor,
   extractJson: (content: string) => JSON.parse(content),
-  DEEPSEEK_FLASH_MODEL: "deepseek-v4-flash",
-  DEEPSEEK_PRO_MODEL: "deepseek-v4-pro",
 }));
 
 import { runExtract } from "./ai";
@@ -37,7 +35,7 @@ function fixture(text: string): { project: Project; source: Source } {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.hasLlm.mockReturnValue(true);
+  mocks.hasLlmFor.mockReturnValue(true);
 });
 
 describe("runExtract", () => {
@@ -60,9 +58,10 @@ describe("runExtract", () => {
     expect(mocks.callLlm).toHaveBeenCalledWith(
       expect.any(Array),
       expect.objectContaining({
-        model: "deepseek-v4-flash",
-        thinking: "disabled",
-        timeoutMs: 35_000,
+        task: "extract",
+        json: true,
+        timeoutMs: 90_000,
+        requireKeys: ["candidates"],
       }),
     );
   });
