@@ -4,7 +4,9 @@ import {
   extractFallback,
   isAcceptableExtractCandidate,
   isHyperbolicDeathEventOnly,
+  isProofreadReviewIssue,
   isSentenceScrapTitle,
+  keepStoryReviewIssues,
 } from "./engine";
 import { buildSource } from "./text";
 import type { Project } from "./types";
@@ -236,6 +238,50 @@ describe("isAcceptableExtractCandidate", () => {
       kind: "event",
       title: "죽겠다",
       statement: "배고파 죽겠다는 얼굴이군.",
+    })).toBe(false);
+  });
+});
+
+describe("keepStoryReviewIssues", () => {
+  it("drops spacing and grammar copyedits quoted from import residue", () => {
+    expect(isProofreadReviewIssue({
+      title: "문체·말투",
+      detail: "초안 전반에 걸쳐 띄어쓰기가 완전히 누락된 문장이 다수 등장하여 가독성을 심각하게 해칩니다.",
+      suggestion: "누락된 띄어쓰기를 교정하고, '첫만남을 성사된 것'은 '첫 만남이 성사된 것'으로 수정하는 것을 권장합니다.",
+    })).toBe(true);
+
+    const kept = keepStoryReviewIssues(
+      [
+        {
+          id: "iss_1",
+          severity: "warning",
+          category: "style",
+          title: "문체·말투",
+          detail: "다수의 띄어쓰기 누락 및 비문",
+          excerpt: "직원은내가올줄몰랐다는듯 어정쩡한표정으로받아들였다",
+          evidence: [],
+          suggestion: "누락된 띄어쓰기를 교정하세요.",
+        },
+        {
+          id: "iss_2",
+          severity: "critical",
+          category: "continuity",
+          title: "왕관 설정 충돌",
+          detail: "1화에서 왕관을 내려놓았는데 이 회차에서 다시 왕으로 행동합니다.",
+          evidence: ["canon_1"],
+        },
+      ],
+      "띄어쓰기 문제와 설정 충돌이 있습니다.",
+    );
+
+    expect(kept.issues.map((issue) => issue.id)).toEqual(["iss_2"]);
+    expect(kept.summary).toBe("1건의 검수 항목을 찾았습니다.");
+  });
+
+  it("keeps voice/register style notes that are not proofreading", () => {
+    expect(isProofreadReviewIssue({
+      title: "문체(종결어미) 혼용",
+      detail: "해요체와 한다체가 섞여 있습니다.",
     })).toBe(false);
   });
 });

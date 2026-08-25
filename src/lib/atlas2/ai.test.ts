@@ -12,7 +12,7 @@ vi.mock("./llm", () => ({
   extractJson: (content: string) => JSON.parse(content),
 }));
 
-import { runExtract } from "./ai";
+import { runExtract, runReview } from "./ai";
 import { buildSource } from "./text";
 
 function fixture(text: string): { project: Project; source: Source } {
@@ -281,5 +281,34 @@ describe("runExtract", () => {
     expect(result.candidates.map((c) => c.title)).toEqual(
       expect.arrayContaining(["도현", "루미나드 : 별빛 아카데미"]),
     );
+  });
+});
+
+describe("runReview", () => {
+  it("does not surface import-residue spacing as a review issue", async () => {
+    const { project } = fixture("직원은내가올줄몰랐다는듯 어정쩡한표정으로받아들였다");
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        summary: "띄어쓰기 누락이 많습니다.",
+        issues: [{
+          severity: "warning",
+          category: "style",
+          title: "문체·말투",
+          detail: "다수의 띄어쓰기 누락 및 비문",
+          excerpt: "직원은내가올줄몰랐다는듯 어정쩡한표정으로받아들였다",
+          suggestion: "누락된 띄어쓰기를 교정하세요.",
+        }],
+      }),
+      model: "gemini-3.1-pro-preview",
+      latencyMs: 1,
+    });
+
+    await expect(runReview(project, "6화", project.sources[0].text)).resolves.toMatchObject({
+      provider: "gemini",
+      fallback: false,
+      issues: [],
+      summary: "이 초안에서 설정과 어긋난 앞뒤는 보이지 않았습니다.",
+    });
   });
 });

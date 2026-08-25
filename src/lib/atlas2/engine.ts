@@ -389,6 +389,28 @@ function splitDraft(text: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+const PROOFREAD_REVIEW =
+  /띄어쓰기|맞춤법|오탈자|비문|가독성|철자|붙여\s?쓴|조사 호응|문법 오류/;
+
+export function isProofreadReviewIssue(issue: Pick<ReviewIssue, "title" | "detail" | "suggestion">): boolean {
+  return PROOFREAD_REVIEW.test(`${issue.title}\n${issue.detail}\n${issue.suggestion || ""}`);
+}
+
+export function keepStoryReviewIssues(
+  issues: ReviewIssue[],
+  summary: string
+): { issues: ReviewIssue[]; summary: string } {
+  const kept = issues.filter((issue) => !isProofreadReviewIssue(issue));
+  if (kept.length === issues.length) return { issues, summary };
+  if (!kept.length) {
+    return { issues: kept, summary: "이 초안에서 설정과 어긋난 앞뒤는 보이지 않았습니다." };
+  }
+  return {
+    issues: kept,
+    summary: PROOFREAD_REVIEW.test(summary) ? `${kept.length}건의 검수 항목을 찾았습니다.` : summary,
+  };
+}
+
 export function reviewFallback(
   project: Project,
   draftLabel: string,

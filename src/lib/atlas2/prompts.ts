@@ -147,10 +147,13 @@ export function reviewMessages(project: Project, draftLabel: string, draft: stri
       content:
         `승인된 canon:\n${canonBlock}\n\n` +
         `검수할 초안 "${draftLabel}":\n"""\n${draft.slice(0, 8000)}\n"""\n\n` +
-        "이 초안을 canon과 대조해 검수하세요. 특히 다음을 봅니다: " +
+        "이 초안을 canon과 대조해 검수하세요. 점검은 맞춤법·띄어쓰기·오탈자·비문 교정기가 아닙니다. " +
+        "붙여 쓴 한글, 조사 호응, 가독성 교정은 내지 마세요. 가져오기 잔여처럼 보여도 작가가 보는 원고 그대로입니다. " +
+        "특히 다음만 봅니다: " +
         "연속성(continuity), 인물 지식 상태(knowledge) — 인물이 '모른다'가 canon이면 초안에서 그대로 모르는 것은 정상이고 " +
         "반대로 알고 있는 것으로 나오면 충돌입니다(부정문과 긍정문을 구분하세요), " +
-        "문체·말투(style), 근거 없는 주장(unsupported), 관계선(relationship). " +
+        "문체·말투(style)는 인물 말투나 서술 시점이 회차 안에서 갑자기 바뀌는 경우만, " +
+        "근거 없는 주장(unsupported), 관계선(relationship). " +
         "정상적인 문장을 억지로 문제 삼지 마세요. 다음 JSON만 반환하세요:\n" +
         `{
   "summary": "한 줄 요약",

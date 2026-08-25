@@ -14,6 +14,7 @@ import {
   genesisFallback,
   inferGenre,
   isAcceptableExtractCandidate,
+  keepStoryReviewIssues,
   reviewFallback,
   type GenesisResult,
 } from "./engine";
@@ -458,7 +459,8 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     typeof parsed.summary === "string" && parsed.summary.trim()
       ? parsed.summary.trim()
       : `${issues.length}건의 검수 항목을 찾았습니다.`;
-  return { issues, summary, provider: chatProviderOf(res), fallback: false };
+  const kept = keepStoryReviewIssues(issues, summary);
+  return { issues: kept.issues, summary: kept.summary, provider: chatProviderOf(res), fallback: false };
 }
 
 // --- Selection-based manuscript assistance ---------------------------------
