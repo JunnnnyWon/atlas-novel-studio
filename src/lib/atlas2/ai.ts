@@ -27,6 +27,7 @@ import {
   manuscriptAssistMessages,
   reviewMessages,
 } from "./prompts";
+import { overviewContextBlock, seedAskSpans, withAskRetrievalSources } from "./ask-grounding";
 import { retrieveHybrid, type RetrievalMode } from "./retrieval";
 import { newId } from "./store";
 import type {
@@ -361,17 +362,22 @@ export type ContextRun = {
 };
 
 export async function runContext(project: Project, question: string): Promise<ContextRun> {
-  const { canonHits, spanHits, mode } = await retrieveHybrid(project, question, 8, 8);
+  const grounded = withAskRetrievalSources(project);
+  const overview = overviewContextBlock(project);
+  const retrieved = await retrieveHybrid(grounded, question, 8, 8);
+  const canonHits = retrieved.canonHits;
+  const spanHits = seedAskSpans(grounded, retrieved.spanHits, question);
+  const mode = retrieved.mode;
   const canonById = new Map(canonHits.map((h) => [h.canon.id, h.canon]));
   const spanById = new Map(spanHits.map((h) => [h.span.id, h.span]));
 
   const fallback = (): ContextRun => {
-    const f = contextFallback(canonHits, spanHits);
+    const f = contextFallback(canonHits, spanHits, overview);
     return { ...f, provider: "local", fallback: true, retrievalMode: mode };
   };
   if (!hasLlmFor("context")) return fallback();
 
-  const res = await callLlm(contextMessages(question, canonHits, spanHits), {
+  const res = await callLlm(contextMessages(question, canonHits, spanHits, overview), {
     task: "context",
     json: true,
     temperature: 0.3,
@@ -389,6 +395,10 @@ export async function runContext(project: Project, question: string): Promise<Co
       if (!raw || typeof raw !== "object") continue;
       const c = raw as Record<string, unknown>;
       const id = typeof c.id === "string" ? c.id : "";
+      if ((id === "overview" || c.kind === "overview") && overview) {
+        citations.push({ ref: "개요", kind: "source", id: "overview", text: overview });
+        continue;
+      }
       const canon = canonById.get(id);
       if (canon) {
         citations.push({ ref: `canon·${canon.kind}`, kind: "canon", id: canon.id, text: canon.statement });

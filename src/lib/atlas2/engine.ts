@@ -338,9 +338,14 @@ export function extractFallback(
 
 export function contextFallback(
   canonHits: CanonHit[],
-  spanHits: SpanHit[]
+  spanHits: SpanHit[],
+  overview = ""
 ): { answer: string; citations: ContextCitation[]; uncertainty?: string } {
   const citations: ContextCitation[] = [];
+  const overviewText = overview.trim();
+  if (overviewText) {
+    citations.push({ ref: "개요", kind: "source", id: "overview", text: overviewText });
+  }
   for (const h of canonHits)
     citations.push({ ref: `canon·${h.canon.kind}`, kind: "canon", id: h.canon.id, text: h.canon.statement });
   for (const h of spanHits)
@@ -349,9 +354,17 @@ export function contextFallback(
   if (citations.length === 0) {
     return {
       answer:
-        "이 질문에 대해 승인된 canon이나 등록된 자료에서 근거를 찾지 못했습니다. 관련 자료를 자료함에 넣거나 canon 후보를 승인한 뒤 다시 질문해 주세요.",
+        "이 질문에 대해 저장된 개요, 원고, 확인한 설정에서 근거를 찾지 못했습니다. 회차를 쓰거나 개요를 저장한 뒤 다시 질문해 주세요.",
       citations: [],
       uncertainty: "근거 없음",
+    };
+  }
+  if (overviewText && canonHits.length === 0) {
+    return {
+      answer:
+        `저장된 개요를 기준으로 정리하면 다음과 같습니다.\n${overviewText}` +
+        (spanHits.length ? `\n\n관련 원고 근거 ${spanHits.length}건을 함께 확인하세요.` : ""),
+      citations,
     };
   }
   const canonLines = canonHits.map((h) => `· ${h.canon.statement}`).join("\n");

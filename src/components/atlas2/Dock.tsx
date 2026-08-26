@@ -11,6 +11,7 @@ import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
 import type { CanonKind, ContextAnswer, DraftReview } from "@/lib/atlas2/types";
 import { CANON_KIND_LABEL, REVIEW_CATEGORY_LABEL } from "@/lib/atlas2/types";
+import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
 import { CANDIDATE_ACTION } from "@/lib/atlas2/studio-copy";
 
@@ -143,7 +144,7 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
   readOnly: boolean;
 }) {
   const [q, setQ] = useState("");
-  const spanIndex = useMemo(() => buildSpanIndex(project.sources), [project.sources]);
+  const spanIndex = useMemo(() => buildSpanIndex(withAskRetrievalSources(project).sources), [project]);
   const ask = async () => {
     if (q.trim().length < 2) return;
     setBusy("근거 찾는 중");
@@ -159,7 +160,7 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
   };
   return (
     <div className="dock-panel">
-      <Head title="물어보기" desc="확인한 설정과 자료만 근거로 답합니다." />
+      <Head title="물어보기" desc="저장된 개요와 원고, 확인한 설정을 근거로 답합니다." />
       {readOnly ? (
         <p className="dock-note">보기 권한에서는 질문할 수 없습니다. 기존 답변만 볼 수 있습니다.</p>
       ) : (
@@ -192,7 +193,7 @@ function AnswerCard({ a, spanIndex }: { a: ContextAnswer; spanIndex: ReturnType<
         <div className="cite-list">
           {a.citations.map((c, i) => (
             <div className="cite" key={i}>
-              <Coord>{c.kind === "canon" ? "설정" : sourceRef(spanIndex, c.id)}</Coord>
+              <Coord>{c.kind === "canon" ? "설정" : c.id === "overview" ? "개요" : sourceRef(spanIndex, c.id)}</Coord>
               <span className="txt">{c.text}</span>
             </div>
           ))}

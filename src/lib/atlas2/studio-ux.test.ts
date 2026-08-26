@@ -138,6 +138,12 @@ describe("writer citation copy", () => {
       end: 20,
       sourceText: "첫 문단입니다.\n\n둘째 문단입니다.",
     })).toBe("1화 · 2번째 문단");
+    expect(formatSourceCitation({
+      label: "작품 개요",
+      start: 0,
+      end: 12,
+      sourceText: "한 줄: 한서아가 자리를 되찾으려 한다.",
+    })).toBe("개요");
     expect(paragraphIndexAt("첫 줄\n둘째 줄", 6)).toBe(2);
   });
 });

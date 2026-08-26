@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyCanonSentence,
+  contextFallback,
   extractFallback,
   isAcceptableExtractCandidate,
   isHyperbolicDeathEventOnly,
@@ -283,5 +284,14 @@ describe("keepStoryReviewIssues", () => {
       title: "문체(종결어미) 혼용",
       detail: "해요체와 한다체가 섞여 있습니다.",
     })).toBe(false);
+  });
+});
+
+describe("contextFallback", () => {
+  it("uses the saved overview when no canon is approved", () => {
+    const result = contextFallback([], [], "제목: 왕관을 돌려줘\n한 줄: 한서아가 자리를 되찾으려 한다.");
+    expect(result.answer).toContain("한서아가 자리를 되찾으려 한다.");
+    expect(result.citations[0]).toMatchObject({ id: "overview" });
+    expect(result.uncertainty).toBeUndefined();
   });
 });

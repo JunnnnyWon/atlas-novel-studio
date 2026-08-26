@@ -32,6 +32,7 @@ export function formatSourceCitation(input: {
   sourceText?: string;
 }): string {
   const title = chapterishLabel(input.label);
+  if (input.label === "작품 개요") return "개요";
   const para = input.sourceText ? paragraphIndexAt(input.sourceText, input.start) : null;
   if (title && para) return `${title} · ${para}번째 문단`;
   if (title) return title;

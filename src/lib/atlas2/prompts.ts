@@ -109,21 +109,28 @@ export function extractMessages(sourceLabel: string, spans: { id: string; text: 
 
 // --- Context Q&A -------------------------------------------------------------
 
-export function contextMessages(question: string, canonHits: CanonHit[], spanHits: SpanHit[]) {
+export function contextMessages(
+  question: string,
+  canonHits: CanonHit[],
+  spanHits: SpanHit[],
+  overview = ""
+) {
   const canonBlock =
     canonHits.map((h) => `- [canon:${h.canon.id}] (${h.canon.kind}) ${h.canon.statement}`).join("\n") ||
     "(관련 승인 설정 없음)";
   const spanBlock =
     spanHits.map((h) => `- [${h.span.id}] ${h.span.text}`).join("\n") || "(관련 자료 근거 없음)";
+  const overviewBlock = overview.trim() || "(저장된 개요 없음)";
   return [
     { role: "system" as const, content: SYSTEM_BASE },
     {
       role: "user" as const,
       content:
         `작가 질문: "${question}"\n\n` +
-        `아래는 검색된 근거입니다.\n[승인 설정]\n${canonBlock}\n\n[자료 근거]\n${spanBlock}\n\n` +
-        "이 근거만 사용해 질문에 답하세요. 근거에 없는 사실은 단정하지 말고, 불확실하면 uncertainty에 적으세요. " +
-        "답변에 사용한 근거의 id를 citations에 넣습니다. 다음 JSON만 반환하세요:\n" +
+        `아래는 이 작품의 근거입니다.\n[작품 개요]\n${overviewBlock}\n\n[승인 설정]\n${canonBlock}\n\n[자료 근거]\n${spanBlock}\n\n` +
+        "저장된 개요와 원고는 작가가 준 자료입니다. 승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요. " +
+        "근거에 없는 사실은 단정하지 말고, 불확실하면 uncertainty에 적으세요. " +
+        "답변에 사용한 근거의 id를 citations에 넣습니다. 개요를 썼으면 id는 overview 입니다. 다음 JSON만 반환하세요:\n" +
         `{
   "answer": "근거 기반 답변",
   "citations": [{"kind":"canon|source","id":"근거 id","text":"인용한 근거 요지"}],

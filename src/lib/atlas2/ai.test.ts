@@ -4,6 +4,7 @@ import type { Project, Source } from "./types";
 const mocks = vi.hoisted(() => ({
   callLlm: vi.fn(),
   hasLlmFor: vi.fn(() => true),
+  retrieveHybrid: vi.fn(),
 }));
 
 vi.mock("./llm", () => ({
@@ -12,7 +13,11 @@ vi.mock("./llm", () => ({
   extractJson: (content: string) => JSON.parse(content),
 }));
 
-import { runExtract, runReview } from "./ai";
+vi.mock("./retrieval", () => ({
+  retrieveHybrid: (...args: unknown[]) => mocks.retrieveHybrid(...args),
+}));
+
+import { runContext, runExtract, runReview } from "./ai";
 import { buildSource } from "./text";
 
 function fixture(text: string): { project: Project; source: Source } {
@@ -36,6 +41,7 @@ function fixture(text: string): { project: Project; source: Source } {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.hasLlmFor.mockReturnValue(true);
+  mocks.retrieveHybrid.mockResolvedValue({ canonHits: [], spanHits: [], mode: "lexical" });
 });
 
 describe("runExtract", () => {
@@ -309,6 +315,45 @@ describe("runReview", () => {
       fallback: false,
       issues: [],
       summary: "이 초안에서 설정과 어긋난 앞뒤는 보이지 않았습니다.",
+    });
+  });
+});
+
+describe("runContext", () => {
+  it("sends saved overview to the model when no canon is approved", async () => {
+    const { project } = fixture("옛 명부에는 한서아에 대한 기록이 짧게 남아 있었다.");
+    project.overviewStatus = "ready";
+    project.title = "왕관을 돌려줘";
+    project.logline = "왕관을 잃은 한서아가 자리를 되찾으려 한다.";
+    project.premise = "한서아는 윤재현에게 왕관을 돌려달라고 한다.";
+    project.manuscripts = [{
+      id: "chapter_6",
+      title: "6화",
+      order: 0,
+      content: "옛 명부에는 한서아에 대한 기록이 짧게 남아 있었다. 윤재현은 문을 열지 않았다.",
+      version: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    }];
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        answer: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
+        citations: [{ kind: "overview", id: "overview", text: "왕관을 잃은 한서아" }],
+      }),
+      model: "solar-pro4",
+      latencyMs: 1,
+    });
+
+    const result = await runContext(project, "무슨 내용인지 설명해줘.");
+    const prompt = String(mocks.callLlm.mock.calls[0][0][1].content);
+    expect(prompt).toContain("[작품 개요]");
+    expect(prompt).toContain("왕관을 잃은 한서아");
+    expect(prompt).toContain("승인 설정이 비어 있어도");
+    expect(result).toMatchObject({
+      fallback: false,
+      answer: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
+      citations: [{ id: "overview" }],
     });
   });
 });
