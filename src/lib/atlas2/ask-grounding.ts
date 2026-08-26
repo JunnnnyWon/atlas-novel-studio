@@ -1,6 +1,6 @@
 import { isOverviewWritten } from "./overview-status";
 import type { SpanHit } from "./retrieval";
-import { buildSource, sourceOrdinalFromId } from "./text";
+import { buildSource, sourceOrdinalFromId } from "./spans";
 import type { Project, Source } from "./types";
 
 export const OVERVIEW_SOURCE_ID = "src_overview";
