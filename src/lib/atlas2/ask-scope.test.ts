@@ -31,7 +31,7 @@ function project(chapters: ManuscriptChapter[]): Project {
       id: `src-${item.id}`,
       label: item.title,
       kind: "manuscript",
-      text: item.content,
+      text: item.content || "",
       createdAt: 1,
       spans: [],
       manuscriptChapterId: item.id,
@@ -74,5 +74,27 @@ describe("ask scope", () => {
     const scope = { throughChapterOrder: 0, includePlannedCanon: false, audience: "writer" as const };
     expect(citationsStayInScope(current, scope, [{ text: later, chapterId: "c2" }])).toBe(false);
     expect(citationsStayInScope(current, scope, [{ text: "1화 문장입니다.", chapterId: "c1" }])).toBe(true);
+  });
+
+  it("does not ground a 12화 question on a fact that is only valid from 20화", () => {
+    const current = project([chapter("c1", 0, "1화 문장입니다."), chapter("c12", 11, "12화 문장입니다."), chapter("c20", 19, "20화 문장입니다.")]);
+    current.candidates = [{
+      id: "late",
+      kind: "setting",
+      title: "배신",
+      statement: "20화에서만 드러나는 배신이다.",
+      tags: [],
+      confidence: 1,
+      confidenceSource: "local",
+      evidence: [],
+      status: "approved",
+      origin: "local",
+      createdAt: 1,
+      updatedAt: 1,
+      validFromChapterOrder: 19,
+      revealedAtChapterOrder: 19,
+    }];
+    const scoped = scopedProjectForAsk(current, { throughChapterOrder: 11, includePlannedCanon: false, audience: "writer" });
+    expect(scoped.candidates.map((item) => item.id)).toEqual([]);
   });
 });

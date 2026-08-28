@@ -5,6 +5,8 @@ import type { AtlasProjectRole } from "@/lib/atlas-auth";
 import { isArchiveRestorable } from "./archive";
 import { normalizeChapterWorkflow } from "./chapter-workflow";
 import { buildProjectSummary } from "./project-summary";
+import { toProjectMetadata } from "./project-view";
+import { refreshSerialSummaries } from "./serial-summaries";
 import type { ManuscriptChapter, ManuscriptRevision, Project, ProjectSummary } from "./types";
 
 export function atlas2DataDir() {
@@ -347,7 +349,8 @@ async function syncManuscripts(
     const richEqual = JSON.stringify(previous?.content_rich ?? null) === JSON.stringify(chapter.contentRich ?? null);
     const deletedEqual = Boolean(previous?.deleted_at) === Boolean(chapter.deletedAt);
     if (!orderChanged && previous && previous.version === chapter.version && previous.title === chapter.title
-      && previous.chapter_order === chapter.order && previous.content === chapter.content && richEqual
+      && previous.chapter_order === chapter.order
+      && previous.content === (typeof chapter.content === "string" ? chapter.content : previous.content) && richEqual
       && previous.last_analyzed_revision_id === (chapter.lastAnalyzedRevisionId || null)
       && deletedEqual
       && previous.active_analysis_source_id === (chapter.activeAnalysisSourceId || null)
@@ -376,7 +379,7 @@ async function syncManuscripts(
          deadline_at = EXCLUDED.deadline_at, published_at = EXCLUDED.published_at,
          pov_character = EXCLUDED.pov_character, chapter_goal = EXCLUDED.chapter_goal,
          author_note = EXCLUDED.author_note, hook_note = EXCLUDED.hook_note`,
-      [chapter.id, projectId, chapter.title, chapter.order, chapter.content,
+      [chapter.id, projectId, chapter.title, chapter.order, typeof chapter.content === "string" ? chapter.content : (previous?.content ?? ""),
         chapter.contentRich ? JSON.stringify(chapter.contentRich) : null,
         chapter.version, chapter.createdAt, chapter.updatedAt, chapter.deletedAt ?? null,
         chapter.activeAnalysisSourceId || null, chapter.analyzedVersion ?? null,
@@ -401,9 +404,16 @@ async function syncManuscripts(
   }
   for (const chapter of chapters) {
     await client.query(
-      `UPDATE atlas_manuscript_chapters SET last_analyzed_revision_id = $1 WHERE id = $2 AND project_id = $3
-       AND last_analyzed_revision_id IS DISTINCT FROM $1`,
-      [chapter.lastAnalyzedRevisionId || null, chapter.id, projectId],
+      `UPDATE atlas_manuscript_chapters SET last_analyzed_revision_id = $1,
+         summary_text = $2, summary_source_version = $3
+       WHERE id = $4 AND project_id = $5`,
+      [
+        chapter.lastAnalyzedRevisionId || null,
+        chapter.summary?.text || null,
+        chapter.summary?.sourceVersions[0]?.version ?? null,
+        chapter.id,
+        projectId,
+      ],
     );
   }
   await client.query(
@@ -454,19 +464,30 @@ async function syncSourcesAndCandidates(client: import("pg").PoolClient, project
     await client.query(
       `INSERT INTO atlas2_canon_candidates
        (id, project_id, kind, title, statement, detail, tags, confidence, confidence_source,
-        evidence, status, origin, created_at, updated_at, evidence_source_ids, revalidation_reason)
+        evidence, status, origin, created_at, updated_at, evidence_source_ids, revalidation_reason,
+        valid_from_chapter_order, valid_to_chapter_order, revealed_at_chapter_order,
+        known_by_character_ids, supersedes_canon_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11, $12,
-         to_timestamp($13 / 1000.0), to_timestamp($14 / 1000.0), $15::jsonb, $16)
+         to_timestamp($13 / 1000.0), to_timestamp($14 / 1000.0), $15::jsonb, $16,
+         $17, $18, $19, $20::jsonb, $21)
        ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
          statement = EXCLUDED.statement, detail = EXCLUDED.detail, tags = EXCLUDED.tags,
          confidence = EXCLUDED.confidence, confidence_source = EXCLUDED.confidence_source,
          evidence = EXCLUDED.evidence, status = EXCLUDED.status, origin = EXCLUDED.origin,
          updated_at = EXCLUDED.updated_at, evidence_source_ids = EXCLUDED.evidence_source_ids,
-         revalidation_reason = EXCLUDED.revalidation_reason`,
+         revalidation_reason = EXCLUDED.revalidation_reason,
+         valid_from_chapter_order = EXCLUDED.valid_from_chapter_order,
+         valid_to_chapter_order = EXCLUDED.valid_to_chapter_order,
+         revealed_at_chapter_order = EXCLUDED.revealed_at_chapter_order,
+         known_by_character_ids = EXCLUDED.known_by_character_ids,
+         supersedes_canon_id = EXCLUDED.supersedes_canon_id`,
       [candidate.id, project.id, candidate.kind, candidate.title, candidate.statement, candidate.detail || null,
         JSON.stringify(candidate.tags), candidate.confidence, candidate.confidenceSource,
         JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt,
-        JSON.stringify(candidate.evidenceSourceIds || []), candidate.revalidationReason || null],
+        JSON.stringify(candidate.evidenceSourceIds || []), candidate.revalidationReason || null,
+        candidate.validFromChapterOrder ?? null, candidate.validToChapterOrder ?? null,
+        candidate.revealedAtChapterOrder ?? null, JSON.stringify(candidate.knownByCharacterIds || []),
+        candidate.supersedesCanonId || null],
     );
   }
   await client.query(
@@ -494,7 +515,7 @@ function lightweightProject(project: Project, signature: string): Project {
 
 export async function saveProject(project: Project, externalUserId?: string): Promise<Project> {
   const baseUpdatedAt = project.updatedAt;
-  const next = normalizeProject({ ...project, updatedAt: Date.now() });
+  const next = refreshSerialSummaries(normalizeProject({ ...project, updatedAt: Date.now() }));
   const signature = normalizedSignature(next);
   if (!hasPostgres()) {
     await ensureDir();
@@ -575,7 +596,10 @@ export async function getProject(id: string): Promise<Project | null> {
       pov_character AS "povCharacter",
       chapter_goal AS "chapterGoal",
       author_note AS "authorNote",
-      hook_note AS "hookNote"
+      hook_note AS "hookNote",
+      length(content) AS "characterCount",
+      summary_text AS "summaryText",
+      summary_source_version AS "summarySourceVersion"
       FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`, [id]),
     database.query(`SELECT id, chapter_id AS "chapterId", content, content_rich AS "contentRich",
       title, checksum, version, reason,
@@ -594,7 +618,12 @@ export async function getProject(id: string): Promise<Project | null> {
       confidence_source AS "confidenceSource", evidence, status, origin,
       (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
       (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
-      evidence_source_ids AS "evidenceSourceIds", revalidation_reason AS "revalidationReason"
+      evidence_source_ids AS "evidenceSourceIds", revalidation_reason AS "revalidationReason",
+      valid_from_chapter_order AS "validFromChapterOrder",
+      valid_to_chapter_order AS "validToChapterOrder",
+      revealed_at_chapter_order AS "revealedAtChapterOrder",
+      known_by_character_ids AS "knownByCharacterIds",
+      supersedes_canon_id AS "supersedesCanonId"
       FROM atlas2_canon_candidates WHERE project_id = $1 ORDER BY created_at`, [id]),
   ]);
   const spansBySource = new Map<string, typeof spans.rows>();
@@ -612,6 +641,12 @@ export async function getProject(id: string): Promise<Project | null> {
       deadlineAt: row.deadlineAt == null ? undefined : Number(row.deadlineAt),
       publishedAt: row.publishedAt == null ? undefined : Number(row.publishedAt),
       targetCharacters: row.targetCharacters == null ? undefined : Number(row.targetCharacters),
+      characterCount: Number(row.characterCount || 0),
+      summary: row.summaryText ? {
+        text: String(row.summaryText),
+        sourceVersions: [{ chapterId: String(row.id), version: Number(row.summarySourceVersion || row.version) }],
+        updatedAt: Number(row.updatedAt),
+      } : undefined,
     })),
     manuscriptRevisions: revisions.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt) })),
     sources: sources.rows.map((row) => ({
@@ -620,8 +655,114 @@ export async function getProject(id: string): Promise<Project | null> {
       deactivatedAt: row.deactivatedAt == null ? undefined : Number(row.deactivatedAt),
       spans: spansBySource.get(String(row.id)) || [],
     })),
-    candidates: candidates.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) })),
+    candidates: candidates.rows.map((row) => ({
+      ...row,
+      createdAt: Number(row.createdAt),
+      updatedAt: Number(row.updatedAt),
+      validFromChapterOrder: row.validFromChapterOrder == null ? undefined : Number(row.validFromChapterOrder),
+      validToChapterOrder: row.validToChapterOrder == null ? undefined : Number(row.validToChapterOrder),
+      revealedAtChapterOrder: row.revealedAtChapterOrder == null ? undefined : Number(row.revealedAtChapterOrder),
+      knownByCharacterIds: Array.isArray(row.knownByCharacterIds) ? row.knownByCharacterIds : [],
+      supersedesCanonId: row.supersedesCanonId || undefined,
+    })),
   } as Project);
+}
+
+export async function getProjectMetadata(id: string): Promise<Project | null> {
+  if (!hasPostgres()) {
+    const project = await getProject(id);
+    return project ? toProjectMetadata(project) : null;
+  }
+  const database = await db();
+  const result = await database.query<{ project_state: Project }>(
+    `SELECT project_state FROM atlas_projects WHERE id = $1 AND archived_at IS NULL LIMIT 1`,
+    [id],
+  );
+  if (!result.rows[0]) return null;
+  const chapters = await database.query(`SELECT id, title, chapter_order AS "order", version,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
+      last_analyzed_revision_id AS "lastAnalyzedRevisionId",
+      (extract(epoch FROM deleted_at) * 1000)::bigint AS "deletedAt",
+      active_analysis_source_id AS "activeAnalysisSourceId",
+      analyzed_version AS "analyzedVersion",
+      workflow_status AS "workflowStatus",
+      target_characters AS "targetCharacters",
+      (extract(epoch FROM deadline_at) * 1000)::bigint AS "deadlineAt",
+      (extract(epoch FROM published_at) * 1000)::bigint AS "publishedAt",
+      pov_character AS "povCharacter",
+      chapter_goal AS "chapterGoal",
+      author_note AS "authorNote",
+      hook_note AS "hookNote",
+      length(content) AS "characterCount",
+      summary_text AS "summaryText",
+      summary_source_version AS "summarySourceVersion"
+      FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`, [id]);
+  return toProjectMetadata(normalizeProject({
+    ...result.rows[0].project_state,
+    manuscripts: chapters.rows.map((row) => ({
+      ...row,
+      createdAt: Number(row.createdAt),
+      updatedAt: Number(row.updatedAt),
+      deletedAt: row.deletedAt == null ? undefined : Number(row.deletedAt),
+      deadlineAt: row.deadlineAt == null ? undefined : Number(row.deadlineAt),
+      publishedAt: row.publishedAt == null ? undefined : Number(row.publishedAt),
+      targetCharacters: row.targetCharacters == null ? undefined : Number(row.targetCharacters),
+      characterCount: Number(row.characterCount || 0),
+      summary: row.summaryText ? {
+        text: String(row.summaryText),
+        sourceVersions: [{ chapterId: String(row.id), version: Number(row.summarySourceVersion || row.version) }],
+        updatedAt: Number(row.updatedAt),
+      } : undefined,
+    })),
+    manuscriptRevisions: [],
+    sources: [],
+    candidates: [],
+  } as Project));
+}
+
+export async function getChapterRecord(projectId: string, chapterId: string): Promise<ManuscriptChapter | null> {
+  if (!hasPostgres()) {
+    const project = await getProject(projectId);
+    return project?.manuscripts.find((item) => item.id === chapterId) || null;
+  }
+  const database = await db();
+  const result = await database.query(`SELECT id, title, chapter_order AS "order", content, content_rich AS "contentRich", version,
+      (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
+      last_analyzed_revision_id AS "lastAnalyzedRevisionId",
+      (extract(epoch FROM deleted_at) * 1000)::bigint AS "deletedAt",
+      active_analysis_source_id AS "activeAnalysisSourceId",
+      analyzed_version AS "analyzedVersion",
+      workflow_status AS "workflowStatus",
+      target_characters AS "targetCharacters",
+      (extract(epoch FROM deadline_at) * 1000)::bigint AS "deadlineAt",
+      (extract(epoch FROM published_at) * 1000)::bigint AS "publishedAt",
+      pov_character AS "povCharacter",
+      chapter_goal AS "chapterGoal",
+      author_note AS "authorNote",
+      hook_note AS "hookNote",
+      length(content) AS "characterCount",
+      summary_text AS "summaryText",
+      summary_source_version AS "summarySourceVersion"
+      FROM atlas_manuscript_chapters WHERE project_id = $1 AND id = $2 LIMIT 1`, [projectId, chapterId]);
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    ...row,
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
+    deletedAt: row.deletedAt == null ? undefined : Number(row.deletedAt),
+    deadlineAt: row.deadlineAt == null ? undefined : Number(row.deadlineAt),
+    publishedAt: row.publishedAt == null ? undefined : Number(row.publishedAt),
+    targetCharacters: row.targetCharacters == null ? undefined : Number(row.targetCharacters),
+    characterCount: Number(row.characterCount || 0),
+    summary: row.summaryText ? {
+      text: String(row.summaryText),
+      sourceVersions: [{ chapterId: String(row.id), version: Number(row.summarySourceVersion || row.version) }],
+      updatedAt: Number(row.updatedAt),
+    } : undefined,
+  } as ManuscriptChapter;
 }
 
 export async function listProjects(externalUserId?: string): Promise<ProjectSummary[]> {

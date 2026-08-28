@@ -41,7 +41,7 @@ export async function POST(
     snapshot,
     chapterId,
     chapterVersion: chapter.version,
-    chapterContent: chapter.content,
+    chapterContent: chapter.content || "",
     alternative: body.alternative,
   });
   if (!check.ok) return NextResponse.json({ error: ASSIST_STALE_MESSAGE }, { status: 409 });

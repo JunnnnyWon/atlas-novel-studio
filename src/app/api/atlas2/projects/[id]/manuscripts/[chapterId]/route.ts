@@ -3,13 +3,22 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { createRecoveryDraft, recoveryFeatureOn } from "@/lib/atlas2/recovery-drafts";
 import { softDeleteChapter } from "@/lib/atlas2/source-lifecycle";
-import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
+import { Atlas2WriteConflictError, getChapterRecord, getProject, saveProject } from "@/lib/atlas2/store";
 import type { ChapterWorkflowStatus, ManuscriptRichContent } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteParams = { params: Promise<{ id: string; chapterId: string }> };
+
+export async function GET(request: Request, { params }: RouteParams) {
+  const { id, chapterId } = await params;
+  const auth = await requireAtlas2Project(request, id, "read");
+  if (!auth.ok) return auth.response;
+  const chapter = await getChapterRecord(id, chapterId);
+  if (!chapter || chapter.deletedAt) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
+  return NextResponse.json({ chapter });
+}
 
 function slimChapter(chapter: {
   id: string;
@@ -146,9 +155,9 @@ export async function PATCH(request: Request, { params }: RouteParams) {
         deviceId: body.deviceId || request.headers.get("x-atlas-device-id") || undefined,
         baseVersion: body.baseVersion!,
         title: typeof body.title === "string" ? body.title : current.title,
-        content: typeof body.content === "string" ? body.content : current.content,
+        content: typeof body.content === "string" ? body.content : (current.content || ""),
         contentRich: body.contentRich === undefined ? (current.contentRich ?? null) : body.contentRich,
-        serverChapter: current,
+        serverChapter: { ...current, content: current.content || "" },
       });
     }
     return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
@@ -168,9 +177,9 @@ export async function PATCH(request: Request, { params }: RouteParams) {
           deviceId: body.deviceId || request.headers.get("x-atlas-device-id") || undefined,
           baseVersion: body.baseVersion!,
           title: typeof body.title === "string" ? body.title : serverChapter.title,
-          content: typeof body.content === "string" ? body.content : serverChapter.content,
+          content: typeof body.content === "string" ? body.content : (serverChapter.content || ""),
           contentRich: body.contentRich === undefined ? (serverChapter.contentRich ?? null) : body.contentRich,
-          serverChapter,
+          serverChapter: { ...serverChapter, content: serverChapter.content || "" },
         });
       }
       return NextResponse.json({ error: "version-conflict" }, { status: 409 });

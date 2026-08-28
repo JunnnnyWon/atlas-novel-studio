@@ -141,7 +141,7 @@ export function ChapterList({
                   <span>
                     {CHAPTER_WORKFLOW_LABEL[chapter.workflowStatus || "draft"]}
                     {" · "}
-                    {chapter.content.length.toLocaleString()}자
+                    {typeof chapter.content === "string" ? chapter.content.length.toLocaleString() : (chapter.characterCount || 0).toLocaleString()}자
                     {chapter.targetCharacters ? ` / ${chapter.targetCharacters.toLocaleString()}` : ""}
                   </span>
                 </button>

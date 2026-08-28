@@ -72,7 +72,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     uncertainty: run.uncertainty,
     scope,
     sourceSnapshot: answerSourceSnapshot(scoped),
-    canonSnapshotIds: freshApprovedCanon(scoped).map((candidate) => candidate.id),
+    canonSnapshotIds: freshApprovedCanon(scoped, scope.throughChapterOrder).map((candidate) => candidate.id),
     stale: false,
     provider: run.provider,
     fallback: run.fallback,

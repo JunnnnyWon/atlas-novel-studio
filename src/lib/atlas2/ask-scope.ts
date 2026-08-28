@@ -1,5 +1,6 @@
 import { withAskRetrievalSources } from "./ask-grounding";
 import { visibleChapters } from "./source-lifecycle";
+import { approvedCanonAt, canonSupersededAt, canonValidAt } from "./temporal-canon";
 import type { ContextAnswer, Project } from "./types";
 
 export type AskScopeInput = NonNullable<ContextAnswer["scope"]>;
@@ -28,9 +29,14 @@ export function scopedProjectForAsk(project: Project, scope?: AskScopeInput | nu
     if (!source.manuscriptChapterId) return true;
     return allowedIds.has(source.manuscriptChapterId);
   });
+  const through = scope?.throughChapterOrder;
   const candidates = scope?.includePlannedCanon
-    ? project.candidates.filter((candidate) => candidate.status !== "retired")
-    : project.candidates.filter((candidate) => candidate.status === "approved" || candidate.status === "needs_revalidation");
+    ? project.candidates.filter((candidate) => (
+      candidate.status !== "retired"
+      && canonValidAt(candidate, through)
+      && !canonSupersededAt(candidate, through, project.candidates)
+    ))
+    : approvedCanonAt(project, through);
   return { ...project, manuscripts, sources, candidates };
 }
 
@@ -42,6 +48,6 @@ export function citationsStayInScope(project: Project, scope: AskScopeInput | nu
   });
   return citations.every((citation) => {
     if (citation.chapterId && later.some((chapter) => chapter.id === citation.chapterId)) return false;
-    return !later.some((chapter) => chapter.content.includes(citation.text) && citation.text.length >= 8 && !scoped.manuscripts.some((allowed) => allowed.content.includes(citation.text)));
+    return !later.some((chapter) => (chapter.content || "").includes(citation.text) && citation.text.length >= 8 && !scoped.manuscripts.some((allowed) => (allowed.content || "").includes(citation.text)));
   });
 }

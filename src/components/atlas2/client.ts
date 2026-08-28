@@ -70,6 +70,21 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export async function collectCursorPages<T>(
+  fetchPage: (cursor?: string | null) => Promise<{ items: T[]; nextCursor: string | null }>,
+  cap = 400,
+): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null | undefined;
+  while (items.length < cap) {
+    const page = await fetchPage(cursor);
+    items.push(...page.items);
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return items;
+}
+
 async function downloadExport(id: string, format: "md" | "docx") {
   const res = await fetch(`${BASE}/projects/${id}/export?format=${format}`, authenticated());
   if (!res.ok) {
@@ -267,10 +282,45 @@ export const client = {
 
   getProject: (id: string) => jsonFetch<{ project: Project; role: "viewer" | "writer" | "owner" }>(`${BASE}/projects/${id}`),
 
+  getChapter: (id: string, chapterId: string) =>
+    jsonFetch<{ chapter: ManuscriptChapter }>(`${BASE}/projects/${id}/manuscripts/${chapterId}`),
+
+  listChapters: (id: string, cursor?: string | null) =>
+    jsonFetch<{ items: ManuscriptChapter[]; nextCursor: string | null }>(`${BASE}/projects/${id}/chapters${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
+
+  listCanon: (id: string, query?: { cursor?: string | null; status?: string; kind?: string; through?: number }) => {
+    const params = new URLSearchParams();
+    if (query?.cursor) params.set("cursor", query.cursor);
+    if (query?.status) params.set("status", query.status);
+    if (query?.kind) params.set("kind", query.kind);
+    if (typeof query?.through === "number") params.set("through", String(query.through));
+    const suffix = params.toString();
+    return jsonFetch<{ items: CanonCandidate[]; nextCursor: string | null }>(`${BASE}/projects/${id}/canon${suffix ? `?${suffix}` : ""}`);
+  },
+
+  listSources: (id: string, query?: { cursor?: string | null; state?: string }) => {
+    const params = new URLSearchParams();
+    if (query?.cursor) params.set("cursor", query.cursor);
+    if (query?.state) params.set("state", query.state);
+    const suffix = params.toString();
+    return jsonFetch<{ items: Source[]; nextCursor: string | null }>(`${BASE}/projects/${id}/sources${suffix ? `?${suffix}` : ""}`);
+  },
+
+  listReviews: (id: string, cursor?: string | null) =>
+    jsonFetch<{ items: DraftReview[]; nextCursor: string | null }>(`${BASE}/projects/${id}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
+
+  listAnswers: (id: string, query?: { cursor?: string | null; threadId?: string }) => {
+    const params = new URLSearchParams();
+    if (query?.cursor) params.set("cursor", query.cursor);
+    if (query?.threadId) params.set("threadId", query.threadId);
+    const suffix = params.toString();
+    return jsonFetch<{ items: ContextAnswer[]; nextCursor: string | null }>(`${BASE}/projects/${id}/answers${suffix ? `?${suffix}` : ""}`);
+  },
+
   suggestOverview: (id: string) =>
     jsonFetch<{ project: Project; retryable?: boolean; error?: string }>(`${BASE}/projects/${id}/overview/suggest`, { method: "POST" }),
 
-  saveOverview: (id: string, body: Pick<Project, "title" | "genre" | "logline" | "premise" | "toneTags" | "characters" | "episodeSeeds">) =>
+  saveOverview: (id: string, body: Pick<Project, "title" | "genre" | "logline" | "premise" | "toneTags" | "characters" | "episodeSeeds"> & { styleGuide?: string[] }) =>
     jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/overview`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -364,7 +414,7 @@ export const client = {
     }),
 
   analyzeChapter: (id: string, chapterId: string) =>
-    jsonFetch<{ project: Project; candidates: CanonCandidate[]; fallback: boolean; fallbackReason?: string }>(
+    jsonFetch<{ project: Project; chapter?: ManuscriptChapter; candidates: CanonCandidate[]; fallback: boolean; fallbackReason?: string }>(
       `${BASE}/projects/${id}/manuscripts/${chapterId}/analyze`,
       { method: "POST" }
     ),
@@ -392,7 +442,18 @@ export const client = {
     id: string,
     candidateId: string,
     action: "approve" | "reject" | "edit" | "retire" | "reopen" | "update-approved",
-    patch?: { title?: string; statement?: string; kind?: CanonKind; detail?: string; tags?: string[] }
+    patch?: {
+      title?: string;
+      statement?: string;
+      kind?: CanonKind;
+      detail?: string;
+      tags?: string[];
+      validFromChapterOrder?: number | null;
+      validToChapterOrder?: number | null;
+      revealedAtChapterOrder?: number | null;
+      knownByCharacterIds?: string[];
+      supersedesCanonId?: string | null;
+    }
   ) =>
     jsonFetch<{ project: Project; candidate: CanonCandidate }>(`${BASE}/projects/${id}/canon`, {
       method: "POST",
@@ -402,7 +463,18 @@ export const client = {
 
   createCanon: (
     id: string,
-    patch: { title: string; statement: string; kind?: CanonKind; detail?: string; tags?: string[] },
+    patch: {
+      title: string;
+      statement: string;
+      kind?: CanonKind;
+      detail?: string;
+      tags?: string[];
+      validFromChapterOrder?: number;
+      validToChapterOrder?: number;
+      revealedAtChapterOrder?: number;
+      knownByCharacterIds?: string[];
+      supersedesCanonId?: string;
+    },
   ) =>
     jsonFetch<{ project: Project; candidate: CanonCandidate }>(`${BASE}/projects/${id}/canon`, {
       method: "POST",

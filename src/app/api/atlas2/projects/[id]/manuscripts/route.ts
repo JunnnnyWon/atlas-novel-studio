@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
+import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import type { ManuscriptChapter } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
@@ -31,5 +32,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     updatedAt: now,
   };
   project.manuscripts.push(chapter);
-  return NextResponse.json({ project: await saveProject(project, auth.actor.userId), chapter }, { status: 201 });
+  return NextResponse.json({ project: toProjectMetadata(await saveProject(project, auth.actor.userId)), chapter }, { status: 201 });
 }

@@ -4,6 +4,7 @@ import { runExtract } from "@/lib/atlas2/ai";
 import { appendManuscriptRevision, findChapter } from "@/lib/atlas2/manuscript";
 import { applyChapterAnalysis } from "@/lib/atlas2/source-lifecycle";
 import { Atlas2WriteConflictError, getProject, newId, saveProject } from "@/lib/atlas2/store";
+import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
 import type { ManuscriptRevision, Project, Source } from "@/lib/atlas2/types";
 import { buildSource, sourceOrdinalFromId } from "@/lib/atlas2/text";
 
@@ -62,7 +63,7 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
   const chapter = findChapter(project, chapterId);
   if (!chapter) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
-  if (chapter.content.trim().length < 10) return NextResponse.json({ error: "분석할 원고가 너무 짧습니다." }, { status: 400 });
+  if ((chapter.content || "").trim().length < 10) return NextResponse.json({ error: "분석할 원고가 너무 짧습니다." }, { status: 400 });
 
   const revision = appendManuscriptRevision(project, chapter, "analysis");
   const previousActive = project.sources.find(
@@ -74,7 +75,7 @@ export async function POST(
     ordinal: sourceOrdinalFromId(sourceId),
     label: `${chapter.title} · 분석본 v${chapter.version}`,
     kind: "manuscript",
-    text: chapter.content,
+    text: chapter.content || "",
     createdAt: Date.now(),
   });
   source.manuscriptChapterId = chapter.id;
@@ -97,7 +98,8 @@ export async function POST(
   ).length;
   const activeSource = saved.sources.find((item) => item.id === source.id);
   return NextResponse.json({
-    project: saved,
+    project: stripManuscriptBodies(saved),
+    chapter: findChapter(saved, chapterId),
     revision,
     source: activeSource || source,
     candidates: extraction.candidates,
@@ -105,8 +107,8 @@ export async function POST(
     supersededSourceId: previousActive?.id,
     activeSourceId: source.id,
     coverage: {
-      totalCharacters: chapter.content.length,
-      analyzedCharacters: chapter.content.length,
+      totalCharacters: (chapter.content || "").length,
+      analyzedCharacters: (chapter.content || "").length,
       failedRanges: [],
     },
     provider: extraction.provider,

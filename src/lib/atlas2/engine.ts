@@ -429,9 +429,10 @@ export function keepStoryReviewIssues(
 export function reviewFallback(
   project: Project,
   draftLabel: string,
-  draft: string
+  draft: string,
+  throughChapterOrder?: number,
 ): { issues: ReviewIssue[]; summary: string } {
-  const approved = freshApprovedCanon(project);
+  const approved = freshApprovedCanon(project, throughChapterOrder);
   const sentences = splitDraft(draft);
   const issues: ReviewIssue[] = [];
   let counter = 0;

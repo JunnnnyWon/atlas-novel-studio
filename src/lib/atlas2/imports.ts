@@ -407,7 +407,7 @@ async function importClaimedItem(item: Record<string, unknown>) {
       const chapters = item.keep_whole
         ? [{ title: String(item.title || fallbackTitle).slice(0, 120), content: text }]
         : chaptersFromManuscript(text, fallbackTitle);
-      if (chapters.some((chapter) => chapter.content.length > MAX_MANUSCRIPT_CHARS)) {
+      if (chapters.some((chapter) => (chapter.content || "").length > MAX_MANUSCRIPT_CHARS)) {
         throw new Error("한 회차 원고는 50만 자까지입니다.");
       }
       const prior = await client.query(`SELECT COUNT(*)::integer AS value FROM atlas_manuscript_chapters WHERE project_id = $1`, [item.project_id]);
@@ -469,11 +469,11 @@ async function persistAnalysisForTarget(item: Record<string, unknown>, options: 
   if (item.destination === "manuscript") {
     const chapter = project.manuscripts.find((value) => value.id === item.target_id);
     if (!chapter) throw new Error("가져온 원고 회차를 찾을 수 없습니다.");
-    revision = { id: newId("rev"), chapterId: chapter.id, content: chapter.content, version: chapter.version,
+    revision = { id: newId("rev"), chapterId: chapter.id, content: chapter.content || "", version: chapter.version,
       reason: "analysis", createdAt: Date.now() };
     const sourceId = newId("src");
     source = attachSourceLifecycle(buildSource({ id: sourceId, ordinal: sourceOrdinalFromId(sourceId),
-      label: `${chapter.title} · 분석본 v${chapter.version}`, kind: "manuscript", text: chapter.content, createdAt: Date.now() }), {
+      label: `${chapter.title} · 분석본 v${chapter.version}`, kind: "manuscript", text: chapter.content || "", createdAt: Date.now() }), {
       lineageKey: `chapter:${chapter.id}`,
       manuscriptChapterId: chapter.id,
       manuscriptRevisionId: revision.id,

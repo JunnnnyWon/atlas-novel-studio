@@ -4,6 +4,7 @@ import { runReview } from "./ai";
 import { dedupeReviewIssues, mergeReviewedCoverage, splitReviewChunks } from "./review-chunks";
 import { freshApprovedCanon } from "./source-lifecycle";
 import { atlas2DataDir, hasAtlas2Postgres, newId } from "./store";
+import { throughOrderForReview } from "./temporal-canon";
 import type { DraftReview, ReviewCoverage, ReviewJob, ReviewJobStatus } from "./types";
 
 function jobsDir(projectId: string) {
@@ -138,7 +139,8 @@ export async function processReviewJob(input: {
       let ok = false;
       for (let attempt = 0; attempt < 2 && !ok; attempt += 1) {
         try {
-          const run = await runReview(input.project, `${input.draftLabel} · ${index + 1}/${chunks.length}`, chunk.text);
+          const through = throughOrderForReview(input.project, input.job.chapterId, input.draftLabel);
+          const run = await runReview(input.project, `${input.draftLabel} · ${index + 1}/${chunks.length}`, chunk.text, through);
           provider = run.provider;
           fallback = fallback || run.fallback;
           for (const issue of run.issues) {
@@ -200,6 +202,6 @@ export function revalidationExcludedCount(project: { candidates: Array<{ status:
   return project.candidates.filter((candidate) => candidate.status === "needs_revalidation").length;
 }
 
-export function approvedCanonCount(project: { candidates: Array<{ status: string }> }) {
-  return freshApprovedCanon(project as Parameters<typeof freshApprovedCanon>[0]).length;
+export function approvedCanonCount(project: Parameters<typeof freshApprovedCanon>[0], throughChapterOrder?: number) {
+  return freshApprovedCanon(project, throughChapterOrder).length;
 }
