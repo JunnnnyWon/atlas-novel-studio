@@ -55,7 +55,6 @@ export function Dock({
   project,
   setProject,
   panel,
-  onPanel,
   busy,
   setBusy,
   flash,

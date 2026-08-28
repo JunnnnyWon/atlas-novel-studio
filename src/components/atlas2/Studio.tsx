@@ -167,7 +167,7 @@ export function Studio() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [project?.id, project?.manuscripts.length, projectRole]);
+  }, [project, projectRole]);
 
   const applyTheme = (value: StudioTheme) => {
     setTheme(value);
