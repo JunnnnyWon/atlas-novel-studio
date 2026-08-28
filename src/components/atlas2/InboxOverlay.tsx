@@ -5,7 +5,8 @@ import { client } from "./client";
 import type { CanonCandidate, CanonKind, Project } from "@/lib/atlas2/types";
 import { CANON_KIND_LABEL } from "@/lib/atlas2/types";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
-import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL, revalidationCanonCount } from "@/lib/atlas2/studio-copy";
+import { groupInboxCandidates } from "@/lib/atlas2/inbox-groups";
+import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL, revalidationCanonCount, FE15 } from "@/lib/atlas2/studio-copy";
 import { Coord, KindBadge } from "./studio-shared";
 
 export function InboxOverlay({
@@ -23,7 +24,10 @@ export function InboxOverlay({
 }) {
   const pending = project.candidates.filter((candidate) => candidate.status === "pending");
   const revalidation = revalidationCanonCount(project.candidates);
+  const groups = useMemo(() => groupInboxCandidates(pending), [pending]);
   const [index, setIndex] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [undo, setUndo] = useState<{ ids: string[]; action: "approve" | "reject" } | null>(null);
   const touchStartX = useRef(0);
   const spanIndex = useMemo(() => buildSpanIndex(project.sources), [project.sources]);
   const current = pending[Math.min(index, Math.max(0, pending.length - 1))] || null;
@@ -32,12 +36,44 @@ export function InboxOverlay({
     setIndex((value) => Math.min(value, Math.max(0, pending.length - 1)));
   }, [pending.length]);
 
-  const decide = async (id: string, action: "approve" | "reject" | "edit", patch?: { statement?: string; kind?: CanonKind }) => {
+  const decide = async (id: string, action: "approve" | "reject" | "edit" | "reopen", patch?: { statement?: string; kind?: CanonKind }) => {
     try {
       const res = await client.decide(project.id, id, action, patch);
       setProject(res.project);
     } catch (e) {
       flash((e as Error).message, true);
+    }
+  };
+
+  const bulk = async (action: "approve" | "reject", ids = selected) => {
+    if (!ids.length) return;
+    try {
+      let next = project;
+      for (const id of ids) {
+        const res = await client.decide(next.id, id, action);
+        next = res.project;
+      }
+      setProject(next);
+      setUndo({ ids, action });
+      setSelected([]);
+      flash(action === "approve" ? "선택한 설정을 맞아요 처리했습니다." : "선택한 설정을 아니에요 처리했습니다.");
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
+  };
+
+  const undoLast = async () => {
+    if (!undo) return;
+    try {
+      let next = project;
+      for (const id of undo.ids) {
+        const res = await client.decide(next.id, id, "reopen");
+        next = res.project;
+      }
+      setProject(next);
+      setUndo(null);
+    } catch (error) {
+      flash((error as Error).message, true);
     }
   };
 
@@ -49,7 +85,10 @@ export function InboxOverlay({
             {PENDING_INBOX_LABEL}
             {revalidation > 0 && <span className="inbox-badge inbox-badge-warn"> 재확인 필요 {revalidation}</span>}
           </h2>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
+          <div className="btn-row">
+            {undo && <button className="btn btn-sm" onClick={() => void undoLast()}>방금 되돌리기</button>}
+            <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
+          </div>
         </div>
         {pending.length === 0 || !current ? (
           <div className="empty-note">확인할 설정이 없습니다</div>
@@ -59,8 +98,8 @@ export function InboxOverlay({
             onTouchStart={(event) => { touchStartX.current = event.changedTouches[0]?.clientX ?? 0; }}
             onTouchEnd={(event) => {
               const dx = (event.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
-              if (dx > 48) setIndex((value) => Math.max(0, value - 1));
-              if (dx < -48) setIndex((value) => Math.min(pending.length - 1, value + 1));
+              if (dx > 48) { void decide(current.id, "approve"); setUndo({ ids: [current.id], action: "approve" }); }
+              if (dx < -48) { void decide(current.id, "reject"); setUndo({ ids: [current.id], action: "reject" }); }
             }}
           >
             <p className="inbox-count">{index + 1} / {pending.length}</p>
@@ -85,15 +124,39 @@ export function InboxOverlay({
               ))}
             </div>
             <div className="btn-row">
-              <button className="btn btn-sm" onClick={() => setIndex((value) => Math.max(0, value - 1))} disabled={index === 0}>이전</button>
-              <button className="btn btn-sm" onClick={() => setIndex((value) => Math.min(pending.length - 1, value + 1))} disabled={index >= pending.length - 1}>다음</button>
+              <button className="btn btn-sm btn-approve" onClick={() => { void decide(current.id, "approve"); setUndo({ ids: [current.id], action: "approve" }); }}>{CANDIDATE_ACTION.approve}</button>
+              <button className="btn btn-sm btn-reject" onClick={() => { void decide(current.id, "reject"); setUndo({ ids: [current.id], action: "reject" }); }}>{CANDIDATE_ACTION.reject}</button>
             </div>
           </div>
         ) : (
-          <div className="item-list">
-            {pending.map((candidate) => (
-              <CandidateCard key={candidate.id} cand={candidate} spanIndex={spanIndex} onDecide={decide} />
-            ))}
+          <div className="inbox-desktop">
+            <div className="inbox-groups">
+              {groups.map((group) => (
+                <section key={group.key} className="inbox-group">
+                  <div className="content-toolbar">
+                    <h3>{group.title} · {group.items.length}</h3>
+                    <button className="btn btn-sm" onClick={() => void bulk("approve", group.items.map((item) => item.id))}>묶음 {CANDIDATE_ACTION.approve}</button>
+                    <button className="btn btn-sm" onClick={() => void bulk("reject", group.items.map((item) => item.id))}>묶음 {CANDIDATE_ACTION.reject}</button>
+                  </div>
+                  {group.items.map((candidate) => (
+                    <label key={candidate.id} className="inbox-select-row">
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(candidate.id)}
+                        onChange={(event) => setSelected((currentIds) => event.target.checked ? currentIds.concat(candidate.id) : currentIds.filter((id) => id !== candidate.id))}
+                      />
+                      <CandidateCard cand={candidate} spanIndex={spanIndex} onDecide={decide} />
+                    </label>
+                  ))}
+                </section>
+              ))}
+            </div>
+            {selected.length > 0 && (
+              <div className="btn-row">
+                <button className="btn btn-approve" onClick={() => void bulk("approve")}>선택한 {selected.length}개 {CANDIDATE_ACTION.approve}</button>
+                <button className="btn btn-reject" onClick={() => void bulk("reject")}>선택한 {selected.length}개 {CANDIDATE_ACTION.reject}</button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -108,7 +171,7 @@ function CandidateCard({
 }: {
   cand: CanonCandidate;
   spanIndex: ReturnType<typeof buildSpanIndex>;
-  onDecide: (id: string, action: "approve" | "reject" | "edit", patch?: { statement?: string; kind?: CanonKind }) => void;
+  onDecide: (id: string, action: "approve" | "reject" | "edit" | "reopen", patch?: { statement?: string; kind?: CanonKind }) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -156,7 +219,7 @@ function CandidateCard({
         </div>
       )}
       <div className="cand-foot">
-        <span className="candidate-origin">{cand.origin === "local" ? "간편 모드 · 문장 규칙으로 발견" : "AI 추출"} · 근거 {cand.evidence.length}개</span>
+        <span className="candidate-origin">{cand.origin === "local" ? `${FE15.ruleBased} · 문장 규칙으로 발견` : "AI 추출"} · 근거 {cand.evidence.length}개</span>
         <div className="btn-row">
           {editing ? (
             <>

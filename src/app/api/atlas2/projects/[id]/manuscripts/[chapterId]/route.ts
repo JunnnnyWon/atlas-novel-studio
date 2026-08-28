@@ -4,16 +4,42 @@ import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { createRecoveryDraft, recoveryFeatureOn } from "@/lib/atlas2/recovery-drafts";
 import { softDeleteChapter } from "@/lib/atlas2/source-lifecycle";
 import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
-import type { ManuscriptRichContent } from "@/lib/atlas2/types";
+import type { ChapterWorkflowStatus, ManuscriptRichContent } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteParams = { params: Promise<{ id: string; chapterId: string }> };
 
-function slimChapter(chapter: { id: string; version: number; updatedAt: number }) {
+function slimChapter(chapter: {
+  id: string;
+  version: number;
+  updatedAt: number;
+  order?: number;
+  workflowStatus?: string;
+  targetCharacters?: number;
+  deadlineAt?: number;
+  publishedAt?: number;
+  povCharacter?: string;
+  chapterGoal?: string;
+  authorNote?: string;
+  hookNote?: string;
+}) {
   return {
-    chapter: { id: chapter.id, version: chapter.version, updatedAt: chapter.updatedAt },
+    chapter: {
+      id: chapter.id,
+      version: chapter.version,
+      updatedAt: chapter.updatedAt,
+      order: chapter.order,
+      workflowStatus: chapter.workflowStatus,
+      targetCharacters: chapter.targetCharacters,
+      deadlineAt: chapter.deadlineAt,
+      publishedAt: chapter.publishedAt,
+      povCharacter: chapter.povCharacter,
+      chapterGoal: chapter.chapterGoal,
+      authorNote: chapter.authorNote,
+      hookNote: chapter.hookNote,
+    },
     serverVersion: chapter.version,
   };
 }
@@ -74,6 +100,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     order?: number;
     checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
     deviceId?: string;
+    workflowStatus?: ChapterWorkflowStatus;
+    targetCharacters?: number | null;
+    deadlineAt?: number | null;
+    publishedAt?: number | null;
+    povCharacter?: string | null;
+    chapterGoal?: string | null;
+    authorNote?: string | null;
+    hookNote?: string | null;
   };
   try {
     body = await request.json();
@@ -94,6 +128,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     contentRich: body.contentRich,
     order: body.order,
     checkpoint: body.checkpoint,
+    workflowStatus: body.workflowStatus,
+    targetCharacters: body.targetCharacters,
+    deadlineAt: body.deadlineAt,
+    publishedAt: body.publishedAt,
+    povCharacter: body.povCharacter,
+    chapterGoal: body.chapterGoal,
+    authorNote: body.authorNote,
+    hookNote: body.hookNote,
   });
   if (!result.ok) {
     if (result.reason === "version-conflict" && current) {

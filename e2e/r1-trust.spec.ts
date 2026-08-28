@@ -55,10 +55,10 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await editor.click();
     await page.keyboard.press("Meta+A");
     await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: "편집 의견" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
     await editor.click({ position: { x: 8, y: 8 } });
     await expect(page.getByText("이 제안은 이전 선택 영역 기준입니다")).toBeVisible();
-    await expect(page.getByRole("button", { name: "이 문장으로 바꾸기" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "적용" })).toBeDisabled();
   });
 
   test("6. AI 대안 적용 후 undo가 가능하다", async ({ page, request }) => {
@@ -68,16 +68,16 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await editor.click();
     await page.keyboard.press("Meta+A");
     await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: "편집 의견" })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "이 문장으로 바꾸기" }).click();
-    await page.keyboard.press("Meta+Z");
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: "적용" }).click();
+    await page.getByTestId("assist-undo").click();
     await expect(editor).toContainText("적용할 문장");
   });
 
   test("7. 12,000자 점검 coverage를 보여 준다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE.repeat(800)}`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "점검" }).click();
+    await page.getByRole("tab", { name: /점검/ }).click();
     await page.getByRole("button", { name: "이 회차 점검하기" }).click();
     await expect(page.getByTestId("review-coverage")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("review-coverage")).toContainText("자");
@@ -86,15 +86,15 @@ test.describe("ATLAS R1 Playwright 14", () => {
   test("8. 재분석 후 재확인 badge가 뜬다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("button", { name: /현재 버전 분석/ }).click();
-    await expect(page.getByText(/새로 찾은 설정|재확인/)).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /이 회차에서 설정 찾기/ }).click();
+    await expect(page.getByRole("button", { name: /새로 찾은 설정|재확인/ })).toBeVisible({ timeout: 20_000 });
   });
 
   test("9. citation 클릭이 가능하다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("tab", { name: "물어보기" }).click();
-    await page.getByLabel("질문").fill("무슨 내용이야?");
+    await page.getByRole("textbox", { name: "질문" }).fill("무슨 내용이야?");
     await page.getByRole("button", { name: "물어보기" }).click();
     await expect(page.locator(".answer").first()).toBeVisible({ timeout: 15_000 });
   });
@@ -103,7 +103,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}내려받기.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("button", { name: "작품 메뉴" }).click();
-    await page.getByRole("button", { name: "제출 자료" }).click();
+    await page.getByRole("button", { name: "투고 자료 만들기" }).click();
     const wizard = page.getByTestId("export-wizard");
     await expect(wizard).toBeVisible();
     await wizard.getByRole("button", { name: "다음" }).click();
@@ -128,8 +128,8 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await page.setViewportSize({ width: 1024, height: 1366 });
     const created = await createProjectViaApi(request, `${FIXTURE}태블릿.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "설정" }).click();
-    await expect(page.getByRole("tab", { name: "설정" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "설정", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "설정", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 
   test("13. dialog focus trap", async ({ page, request }) => {

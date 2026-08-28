@@ -17,6 +17,23 @@ export const CANDIDATE_ACTION = {
 
 export const PENDING_INBOX_LABEL = "새로 찾은 설정";
 
+export const FE15 = {
+  myWorks: "내 작품",
+  continueWriting: "계속 쓰기",
+  manageWork: "작품 관리",
+  archive: "보관",
+  restore: "복원",
+  productIntro: "제품 소개",
+  analyzeChapter: "이 회차에서 설정 찾기",
+  reanalyzeChapter: "이 회차에서 설정 다시 찾기",
+  addNote: "자료·설정 메모 추가",
+  reviewContinuity: "설정·연속성 점검",
+  submissionPack: "투고 자료 만들기",
+  ruleBased: "규칙 기반 분석",
+  membersSoon: "멤버 및 권한",
+  trash: "휴지통",
+} as const;
+
 export function candidateStatusLabel(status: CandidateStatus): string {
   return CANDIDATE_STATUS_LABEL[status];
 }

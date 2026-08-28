@@ -101,6 +101,8 @@ export const REVIEW_CATEGORY_LABEL: Record<ReviewCategory, string> = {
   relationship: "관계선",
 };
 
+export type ReviewIssueResolution = "open" | "ignored" | "resolved";
+
 export type ReviewIssue = {
   id: string;
   severity: ReviewSeverity;
@@ -112,6 +114,8 @@ export type ReviewIssue = {
   suggestion?: string;
   start?: number;
   end?: number;
+  chapterId?: string;
+  resolution?: ReviewIssueResolution;
 };
 
 export type ReviewCoverage = {
@@ -158,6 +162,9 @@ export type ContextCitation = {
   kind: "source" | "canon";
   id: string; // span id or canon id
   text: string;
+  chapterId?: string;
+  start?: number;
+  end?: number;
 };
 
 export type ContextAnswer = {
@@ -179,6 +186,7 @@ export type ContextAnswer = {
   canonSnapshotIds?: string[];
   stale?: boolean;
   staleReason?: string;
+  pinned?: boolean;
   provider: Provider;
   fallback: boolean;
   retrievalMode?: "hybrid" | "lexical";
@@ -196,15 +204,24 @@ export type ManuscriptRevisionReason =
   | "manual"
   | "autosave-checkpoint"
   | "conflict-recovery";
+export type ChapterWorkflowStatus = "idea" | "draft" | "revision" | "reviewed" | "published";
+
 export type ManuscriptAssistAction =
   | "polish"
+  | "polish-sentence"
+  | "polish-dialogue"
   | "dialogue"
+  | "raise-immersion"
   | "immersion"
+  | "mobile-breath"
   | "webnovel-flow"
   | "clarify"
   | "preserve-tone"
   | "diagnose"
-  | "canon-check";
+  | "canon-check"
+  | "canon-conflict"
+  | "pov-diagnose"
+  | "redundancy-diagnose";
 
 export type ManuscriptRichContent = Record<string, unknown>;
 
@@ -221,6 +238,14 @@ export type ManuscriptChapter = {
   activeAnalysisSourceId?: string;
   analyzedVersion?: number;
   deletedAt?: number;
+  workflowStatus?: ChapterWorkflowStatus;
+  targetCharacters?: number;
+  deadlineAt?: number;
+  publishedAt?: number;
+  povCharacter?: string;
+  chapterGoal?: string;
+  authorNote?: string;
+  hookNote?: string;
 };
 
 export type ManuscriptRevision = {
@@ -303,6 +328,7 @@ export type Project = {
   genesisFallback: boolean;
   overviewStatus?: OverviewStatus;
   overviewSuggestion?: OverviewSuggestion;
+  archivedAt?: number;
 };
 
 export type OverviewSuggestion = {
@@ -329,6 +355,12 @@ export type ProjectSummary = {
   canonCount: number;
   manuscriptCount: number;
   role?: "viewer" | "writer" | "owner";
+  recentChapterTitle?: string;
+  recentChapterId?: string;
+  characterCount?: number;
+  pendingCanonCount?: number;
+  revalidationCount?: number;
+  archivedAt?: number;
 };
 
 export function approvedCanon(project: Project): CanonCandidate[] {

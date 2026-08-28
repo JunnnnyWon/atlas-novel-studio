@@ -2,29 +2,41 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import { client, type ManuscriptPreview } from "./client";
 import { FileDropzone } from "./FileDropzone";
 import { ThemeToggle } from "./ThemeToggle";
 import { isManuscriptFilename, manuscriptFormatError } from "@/lib/atlas2/manuscript-formats";
+import { readLastStudio } from "@/lib/atlas2/last-studio";
+import { FE15 } from "@/lib/atlas2/studio-copy";
 import type { ProjectSummary } from "@/lib/atlas2/types";
 import type { ProjectsLoadState } from "./useAtlasSession";
 
 const EXAMPLES = [
-  "사라진 도시 기록을 복원하는 아카이브 프로젝트",
-  "서로 다른 전공의 연구자가 하나의 전시를 만드는 과정",
-  "지역의 오래된 기술을 오늘의 콘텐츠로 다시 해석하기",
+  "회귀한 검사의 두 번째 결투",
+  "학원물 주인공이 설정집을 잃어버린 이야기",
+  "밤마다 문이 바뀌는 기록관",
 ];
 
 function formatUpdatedAt(timestamp: number) {
   return new Date(timestamp).toLocaleDateString("ko-KR", { year: "numeric", month: "short", day: "numeric" });
 }
 
+function roleLabel(role?: ProjectSummary["role"]) {
+  if (role === "writer") return "작성";
+  if (role === "viewer") return "보기";
+  return "소유";
+}
+
 export function ProjectManager({
   projects,
+  archived = [],
   busy,
   onRefresh,
   onOpen,
-  onDelete,
+  onContinue,
+  onArchive,
+  onRestore,
   onStart,
   onStartFromManuscript,
   onStartFromBatch,
@@ -33,10 +45,13 @@ export function ProjectManager({
   onRetryProjects,
 }: {
   projects: ProjectSummary[];
+  archived?: ProjectSummary[];
   busy: string | null;
   onRefresh: () => void;
   onOpen: (id: string) => void;
-  onDelete: (id: string) => void;
+  onContinue: (project: ProjectSummary) => void;
+  onArchive: (id: string) => void;
+  onRestore: (id: string) => void;
   onStart: (topic: string) => void;
   onStartFromManuscript: (input: { title: string; chapterTitle: string; content?: string; file?: File }) => void;
   onStartFromBatch: (title: string, files: File[], onProgress: (done: number, total: number) => void) => Promise<void>;
@@ -145,23 +160,43 @@ export function ProjectManager({
     return () => window.clearTimeout(timer);
   }, [manuscript, manuscriptFile]);
 
-  const confirmDelete = (project: ProjectSummary) => {
-    if (!window.confirm(`"${project.title}" 작품을 목록에서 삭제할까요? 보관 처리되며 다시 열 수 없습니다.`)) return;
-    onDelete(project.id);
+  const confirmArchive = (project: ProjectSummary) => {
+    if (!window.confirm(`"${project.title}" 작품을 보관할까요? 30일 안에 이 목록에서 되돌릴 수 있습니다.`)) return;
+    onArchive(project.id);
   };
+
+  const last = typeof window === "undefined" ? null : readLastStudio();
+  const continueProject = last ? projects.find((project) => project.id === last.projectId) : projects[0];
 
   return (
     <div className="home">
       <div className="home-inner">
         <div className="home-toolbar">
-          <p className="kicker"><Link href="/">ATLAS</Link> · 프로젝트</p>
-          <ThemeToggle />
+          <p className="kicker"><Link href={"/intro" as Route}>ATLAS</Link> · {FE15.myWorks}</p>
+          <div className="home-toolbar-actions">
+            <Link href={"/intro" as Route} className="text-command">{FE15.productIntro}</Link>
+            <ThemeToggle />
+          </div>
         </div>
-        <h1>프로젝트 <b>관리</b></h1>
-        <p className="lede">작품을 열거나 새로 만듭니다. 원고 가져오기와 한 줄 아이디어는 여기서 시작합니다.</p>
+        <h1>{FE15.myWorks}</h1>
+        <p className="lede">어제 쓰던 회차로 바로 들어가거나, 아래에서 새 작품을 만듭니다.</p>
+
+        {continueProject && (
+          <section className="continue-banner" aria-label="이어서 쓰기">
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="continue-writing"
+              onClick={() => onContinue(continueProject)}
+            >
+              {continueProject.recentChapterTitle || "최근 회차"} {FE15.continueWriting}
+            </button>
+            <span className="empty-note">{continueProject.title}</span>
+          </section>
+        )}
 
         <section className="recent" aria-labelledby="projects-heading">
-          <h2 id="projects-heading" className="lbl">내 작품</h2>
+          <h2 id="projects-heading" className="lbl">{FE15.myWorks}</h2>
           {loadState === "loading" || loadState === "idle" ? (
             <p className="empty-note" data-testid="projects-loading">작품 목록을 불러오는 중</p>
           ) : loadState === "error" ? (
@@ -175,18 +210,23 @@ export function ProjectManager({
             <div className="recent-grid">
               {projects.map((project) => (
                 <article key={project.id} className="recent-card">
-                  <button type="button" className="recent-card-open" onClick={() => onOpen(project.id)}>
+                  <button type="button" className="recent-card-open" onClick={() => onContinue(project)}>
                     <div className="rt">{project.title || "제목 없음"}</div>
                     <div className="rm">
+                      {project.genre && <span>{project.genre}</span>}
+                      <span>{project.recentChapterTitle || `${project.manuscriptCount}회차`}</span>
+                      <span>{(project.characterCount || 0).toLocaleString("ko-KR")}자</span>
+                      {(project.pendingCanonCount || 0) > 0 && <span>검토 {project.pendingCanonCount}</span>}
+                      {(project.revalidationCount || 0) > 0 && <span>재확인 {project.revalidationCount}</span>}
+                      {project.role && project.role !== "owner" && <span>{roleLabel(project.role)}</span>}
                       <span>{formatUpdatedAt(project.updatedAt)}</span>
-                      <span>{project.manuscriptCount}회차</span>
-                      {project.role && project.role !== "owner" && <span>{project.role}</span>}
                     </div>
                   </button>
                   <div className="recent-card-actions">
-                    <button type="button" className="btn btn-sm" onClick={() => onOpen(project.id)}>열기</button>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onContinue(project)}>{FE15.continueWriting}</button>
+                    <button type="button" className="btn btn-sm" onClick={() => onOpen(project.id)}>{FE15.manageWork}</button>
                     {(!project.role || project.role === "owner") && (
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmDelete(project)} disabled={!!busy}>삭제</button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmArchive(project)} disabled={!!busy}>{FE15.archive}</button>
                     )}
                   </div>
                 </article>
@@ -194,6 +234,22 @@ export function ProjectManager({
             </div>
           )}
         </section>
+
+        {archived.length > 0 && (
+          <section className="recent" aria-labelledby="archived-heading">
+            <h2 id="archived-heading" className="lbl">보관한 작품 · 30일</h2>
+            <div className="recent-grid">
+              {archived.map((project) => (
+                <article key={project.id} className="recent-card">
+                  <div className="rt">{project.title || "제목 없음"}</div>
+                  <div className="recent-card-actions">
+                    <button type="button" className="btn btn-sm" onClick={() => onRestore(project.id)} disabled={!!busy}>{FE15.restore}</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="project-new" aria-labelledby="new-project-heading">
           <h2 id="new-project-heading" className="lbl">새 작품</h2>

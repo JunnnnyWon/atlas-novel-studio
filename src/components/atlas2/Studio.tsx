@@ -13,7 +13,8 @@ import {
   type DockPanel,
   type StudioSearch,
 } from "@/lib/atlas2/studio-url";
-import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme } from "@/lib/atlas2/studio-copy";
+import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme, FE15 } from "@/lib/atlas2/studio-copy";
+import { writeLastStudio } from "@/lib/atlas2/last-studio";
 import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ChapterList } from "./ChapterList";
@@ -41,9 +42,11 @@ export function Studio() {
   const [draft, setDraft] = useState<LiveDraft | null>(null);
   const [workMenu, setWorkMenu] = useState(false);
   const [chapterMenu, setChapterMenu] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [highlightExcerpt, setHighlightExcerpt] = useState<string | null>(null);
+  const [highlightHint, setHighlightHint] = useState<{ start?: number; end?: number; chapterId?: string } | null>(null);
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [showTip, setShowTip] = useState(false);
   const [isDesktop, setIsDesktop] = useState(true);
@@ -121,6 +124,7 @@ export function Studio() {
     if (resolved !== requestedChapterId) {
       router.replace(studioHref(projectId, resolved, search) as Route);
     }
+    writeLastStudio({ projectId: project.id, chapterId: resolved });
   }, [project, projectId, requestedChapterId, router, search]);
 
   useEffect(() => {
@@ -246,7 +250,7 @@ export function Studio() {
   return (
     <div className="studio-root" data-theme={theme} data-focus={focus ? "1" : "0"}>
       <header className="studio-topbar">
-        <button className="wordmark wordmark-button" onClick={goProjects} title="프로젝트 관리">
+        <button className="wordmark wordmark-button" onClick={goProjects} title={FE15.myWorks}>
           <span className="mark">ATL<b>A</b>S</span>
         </button>
         <div className="studio-title">
@@ -264,7 +268,7 @@ export function Studio() {
           {revalidation > 0 && (
             <span className="inbox-badge inbox-badge-warn">재확인 필요 {revalidation}</span>
           )}
-          {!session.meta?.llm && <span className="chip local"><span className="dot" />간편 모드</span>}
+          {!session.meta?.llm && <span className="chip local"><span className="dot" />{FE15.ruleBased}</span>}
           <ThemeToggle theme={theme} onThemeChange={applyTheme} />
           <button className={`btn btn-sm ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
           <button className="btn btn-sm" aria-expanded={workMenu} onClick={() => setWorkMenu((value) => !value)}>작품 메뉴</button>
@@ -293,12 +297,15 @@ export function Studio() {
 
       {workMenu && (
         <div className="studio-popover work-menu" role="menu">
-          <button onClick={() => { setSourcesOpen(true); setWorkMenu(false); }}>원본 담기</button>
-          <button onClick={() => { setExportOpen(true); setWorkMenu(false); }}>제출 자료</button>
+          <button onClick={() => { setSourcesOpen(true); setWorkMenu(false); }}>{FE15.addNote}</button>
+          <button onClick={() => { setExportOpen(true); setWorkMenu(false); }}>{FE15.submissionPack}</button>
+          <button disabled title="준비 중">{FE15.membersSoon} · 준비 중</button>
+          <button onClick={() => { setTrashOpen(true); setWorkMenu(false); }}>{FE15.trash}</button>
           <button onClick={() => applyTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "어두운 화면" : "밝은 화면"}</button>
           <button onClick={goProjects}>다른 작품</button>
+          <a href="/intro" className="work-menu-link">{FE15.productIntro}</a>
           {session.authMode === "beta-token" && <button onClick={() => { session.lock(); goProjects(); }}>접근 종료</button>}
-          {session.sessionUser && <button onClick={() => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/"))}>로그아웃</button>}
+          {session.sessionUser && <button onClick={() => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/projects"))}>로그아웃</button>}
         </div>
       )}
 
@@ -319,9 +326,10 @@ export function Studio() {
               onOpenSources={() => setSourcesOpen(true)}
               onJumpToCitation={(citation) => {
                 const source = project.sources.find((item) => item.spans.some((span) => span.id === citation.id) || item.id === citation.id);
-                const chapterId = source?.manuscriptChapterId || (citation.id && project.manuscripts.some((chapter) => chapter.id === citation.id) ? citation.id : null);
+                const chapterId = citation.chapterId || source?.manuscriptChapterId || (citation.id && project.manuscripts.some((chapter) => chapter.id === citation.id) ? citation.id : null);
                 if (chapterId) go({ chapterId }, "push");
                 setHighlightExcerpt(citation.text.slice(0, 80));
+                setHighlightHint({ start: citation.start, end: citation.end, chapterId: chapterId || undefined });
               }}
             />
           </div>
@@ -356,6 +364,12 @@ export function Studio() {
               showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
               onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
               highlightExcerpt={highlightExcerpt}
+              highlightHint={highlightHint}
+              issues={(project.reviews.find((review) => review.chapterId === requestedChapterId) || project.reviews[0])?.issues || []}
+              onIssueJump={(issue) => {
+                setHighlightExcerpt(issue.excerpt?.slice(0, 80) || null);
+                setHighlightHint({ start: issue.start, end: issue.end, chapterId: requestedChapterId || undefined });
+              }}
             />
           </div>
         </div>
@@ -383,6 +397,26 @@ export function Studio() {
         />
       )}
       {exportOpen && <ExportDialog project={project} flash={flash} onClose={() => setExportOpen(false)} />}
+      {trashOpen && (
+        <div className="studio-dialog" role="dialog" aria-labelledby="trash-title">
+          <div className="studio-dialog-card">
+            <div className="content-toolbar">
+              <h2 id="trash-title">{FE15.trash}</h2>
+              <button className="btn btn-sm btn-ghost" onClick={() => setTrashOpen(false)}>닫기</button>
+            </div>
+            {project.manuscripts.filter((chapter) => chapter.deletedAt).length === 0
+              ? <p className="empty-note">삭제한 회차가 없습니다.</p>
+              : project.manuscripts.filter((chapter) => chapter.deletedAt).map((chapter) => (
+                <div className="bible-item" key={chapter.id}>
+                  <div className="t">{chapter.title}</div>
+                  {!readOnly && (
+                    <button className="btn btn-sm" onClick={() => void client.restoreChapter(project.id, chapter.id).then((response) => { setProject(response.project); flash("회차를 되돌렸습니다."); }).catch((error) => flash(error.message, true))}>되돌리기</button>
+                  )}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </div>
   );

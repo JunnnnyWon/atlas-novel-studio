@@ -41,15 +41,23 @@ import {
   putLocalChapterSnapshot,
 } from "@/lib/atlas2/local-recovery";
 import { ConflictDialog, type ConflictSides } from "./ConflictDialog";
+import { FE15 } from "@/lib/atlas2/studio-copy";
+import { inlineDiff, characterDelta } from "@/lib/atlas2/inline-diff";
+import { locateExcerpt } from "@/lib/atlas2/excerpt-locate";
+import type { ReviewIssue } from "@/lib/atlas2/types";
 
-const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string; hint: string }[] = [
-  { key: "polish", label: "윤문", hint: "어색함과 반복을 정리하되 문체와 의미를 보존합니다." },
-  { key: "dialogue", label: "대사 다듬기", hint: "캐릭터 말투를 살리고 설명조·중복 대사를 줄입니다." },
-  { key: "immersion", label: "몰입감 살리기", hint: "긴장감, 감정 흐름, 정보 타이밍과 장면 속도를 다듬습니다." },
-  { key: "webnovel-flow", label: "웹소설 호흡", hint: "모바일 가독성에 맞게 문단과 핵심 대사·행동을 정리합니다." },
-  { key: "preserve-tone", label: "문체 유지", hint: "작가 고유의 어휘와 리듬을 최대한 그대로 둡니다." },
-  { key: "canon-check", label: "설정 충돌", hint: "선택 문장이 승인된 설정과 어긋나는지만 확인합니다." },
+const ASSIST_EDIT: { key: ManuscriptAssistAction; label: string }[] = [
+  { key: "polish-sentence", label: "문장 다듬기" },
+  { key: "polish-dialogue", label: "대사 다듬기" },
+  { key: "raise-immersion", label: "몰입감 높이기" },
+  { key: "mobile-breath", label: "모바일 호흡 정리" },
 ];
+const ASSIST_CHECK: { key: ManuscriptAssistAction; label: string }[] = [
+  { key: "canon-conflict", label: "설정 충돌 확인" },
+  { key: "pov-diagnose", label: "시점·화자 진단" },
+  { key: "redundancy-diagnose", label: "중복·어색함 진단" },
+];
+const ASSIST_ACTIONS = [...ASSIST_EDIT, ...ASSIST_CHECK];
 
 const BLOCK_SEPARATOR = "\n";
 const PANE_WIDTH_KEY = "atlas-manuscript-pane-width";
@@ -195,77 +203,29 @@ function ManuscriptToolbar({
   charCount,
   findOpen,
   onToggleFind,
+  onManualSave,
+  displayOpen,
+  formatOpen,
+  onToggleDisplay,
+  onToggleFormat,
 }: {
   editor: Editor | null;
   readOnly: boolean;
   charCount: number;
   findOpen: boolean;
   onToggleFind: () => void;
+  onManualSave: () => void;
+  displayOpen: boolean;
+  formatOpen: boolean;
+  onToggleDisplay: () => void;
+  onToggleFormat: () => void;
 }) {
   if (!editor) return null;
   const currentFont = editor.getAttributes("textStyle").fontFamily || MANUSCRIPT_FONT_OPTIONS[0].value;
   const currentSize = editor.getAttributes("textStyle").fontSize || "20px";
 
   return (
-    <div className="manuscript-toolbar" role="toolbar" aria-label="원고 서식">
-      <label className="manuscript-toolbar-field">
-        <span className="sr-only">글꼴</span>
-        <select
-          value={currentFont}
-          disabled={readOnly}
-          onChange={(event) => editor.chain().focus().setFontFamily(event.target.value).run()}
-        >
-          {MANUSCRIPT_FONT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-      </label>
-      <label className="manuscript-toolbar-field">
-        <span className="sr-only">글자 크기</span>
-        <select
-          value={currentSize}
-          disabled={readOnly}
-          onChange={(event) => editor.chain().focus().setFontSize(event.target.value).run()}
-        >
-          {MANUSCRIPT_SIZE_OPTIONS.map((size) => (
-            <option key={size} value={size}>{size.replace("px", "")}</option>
-          ))}
-        </select>
-      </label>
-      <LineHeightField editor={editor} readOnly={readOnly} />
-      <div className="manuscript-toolbar-group" aria-label="강조">
-        <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>B</button>
-        <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>I</button>
-        <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>U</button>
-        <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>S</button>
-      </div>
-      <div className="manuscript-toolbar-group" aria-label="맞춤">
-        <button type="button" className="icon-command" disabled={readOnly} title="왼쪽 맞춤" aria-label="왼쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>
-          <AlignIcon align="left" />
-        </button>
-        <button type="button" className="icon-command" disabled={readOnly} title="가운데 맞춤" aria-label="가운데 맞춤" aria-pressed={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>
-          <AlignIcon align="center" />
-        </button>
-        <button type="button" className="icon-command" disabled={readOnly} title="오른쪽 맞춤" aria-label="오른쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>
-          <AlignIcon align="right" />
-        </button>
-      </div>
-      <div className="manuscript-toolbar-group" aria-label="들여쓰기">
-        <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
-          const indent = editor.getAttributes("paragraph").indent || "0px";
-          const next = `${Math.min(160, Number.parseInt(indent, 10) + 24 || 24)}px`;
-          editor.chain().focus().setParagraphIndent(next).run();
-        }}>→</button>
-        <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
-          const indent = editor.getAttributes("paragraph").indent || "0px";
-          const current = Number.parseInt(indent, 10) || 0;
-          if (current <= 0) editor.chain().focus().unsetParagraphIndent().run();
-          else editor.chain().focus().setParagraphIndent(`${Math.max(0, current - 24)}px`).run();
-        }}>←</button>
-        <button type="button" className="icon-command" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
-          <FirstLineIcon />
-        </button>
-      </div>
+    <div className="manuscript-toolbar" role="toolbar" aria-label="원고 도구" data-testid="primary-toolbar">
       <div className="manuscript-toolbar-group" aria-label="편집">
         <button type="button" className="icon-command" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
           <UndoIcon direction="undo" />
@@ -276,6 +236,75 @@ function ManuscriptToolbar({
         <button type="button" className="icon-command" disabled={readOnly} aria-pressed={findOpen} onClick={onToggleFind}>찾기</button>
       </div>
       <span className="manuscript-char-count">{charCount.toLocaleString()}자</span>
+      <button type="button" className="btn btn-sm" disabled={readOnly} onClick={onManualSave}>저장 지점</button>
+      <button type="button" className="btn btn-sm" aria-expanded={displayOpen} onClick={onToggleDisplay}>표시 설정</button>
+      <button type="button" className="btn btn-sm" aria-expanded={formatOpen} onClick={onToggleFormat}>서식</button>
+      {displayOpen && (
+        <div className="toolbar-popover" role="dialog" aria-label="표시 설정">
+          <label className="manuscript-toolbar-field">
+            <span className="sr-only">글꼴</span>
+            <select
+              value={currentFont}
+              disabled={readOnly}
+              onChange={(event) => editor.chain().focus().setFontFamily(event.target.value).run()}
+            >
+              {MANUSCRIPT_FONT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="manuscript-toolbar-field">
+            <span className="sr-only">글자 크기</span>
+            <select
+              value={currentSize}
+              disabled={readOnly}
+              onChange={(event) => editor.chain().focus().setFontSize(event.target.value).run()}
+            >
+              {MANUSCRIPT_SIZE_OPTIONS.map((size) => (
+                <option key={size} value={size}>{size.replace("px", "")}</option>
+              ))}
+            </select>
+          </label>
+          <LineHeightField editor={editor} readOnly={readOnly} />
+        </div>
+      )}
+      {formatOpen && (
+        <div className="toolbar-popover" role="dialog" aria-label="서식">
+          <div className="manuscript-toolbar-group" aria-label="강조">
+            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>B</button>
+            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>I</button>
+            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>U</button>
+            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>S</button>
+          </div>
+          <div className="manuscript-toolbar-group" aria-label="맞춤">
+            <button type="button" className="icon-command" disabled={readOnly} title="왼쪽 맞춤" aria-label="왼쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>
+              <AlignIcon align="left" />
+            </button>
+            <button type="button" className="icon-command" disabled={readOnly} title="가운데 맞춤" aria-label="가운데 맞춤" aria-pressed={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>
+              <AlignIcon align="center" />
+            </button>
+            <button type="button" className="icon-command" disabled={readOnly} title="오른쪽 맞춤" aria-label="오른쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>
+              <AlignIcon align="right" />
+            </button>
+          </div>
+          <div className="manuscript-toolbar-group" aria-label="들여쓰기">
+            <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
+              const indent = editor.getAttributes("paragraph").indent || "0px";
+              const next = `${Math.min(160, Number.parseInt(indent, 10) + 24 || 24)}px`;
+              editor.chain().focus().setParagraphIndent(next).run();
+            }}>→</button>
+            <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
+              const indent = editor.getAttributes("paragraph").indent || "0px";
+              const current = Number.parseInt(indent, 10) || 0;
+              if (current <= 0) editor.chain().focus().unsetParagraphIndent().run();
+              else editor.chain().focus().setParagraphIndent(`${Math.max(0, current - 24)}px`).run();
+            }}>←</button>
+            <button type="button" className="icon-command" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
+              <FirstLineIcon />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -375,6 +404,9 @@ export function ManuscriptEditor({
   showTip,
   onDismissTip,
   highlightExcerpt,
+  highlightHint,
+  issues = [],
+  onIssueJump,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -390,6 +422,9 @@ export function ManuscriptEditor({
   showTip: boolean;
   onDismissTip: () => void;
   highlightExcerpt?: string | null;
+  highlightHint?: { start?: number; end?: number; chapterId?: string } | null;
+  issues?: ReviewIssue[];
+  onIssueJump?: (issue: ReviewIssue) => void;
 }) {
   const requested = chapterId
     ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
@@ -409,6 +444,17 @@ export function ManuscriptEditor({
   const [revisionId, setRevisionId] = useState("");
   const [composing, setComposing] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(false);
+  const [issueFilter, setIssueFilter] = useState<"all" | ReviewIssue["category"]>("all");
+  const [issueResolution, setIssueResolution] = useState<Record<string, ReviewIssue["resolution"]>>({});
+  const [applyUndo, setApplyUndo] = useState<{
+    from: number;
+    to: number;
+    original: string;
+    replacement: string;
+    suggestionId: string;
+  } | null>(null);
   const [paneWidth, setPaneWidth] = useState(DEFAULT_PANE_WIDTH);
   const [selectionToolbar, setSelectionToolbar] = useState({ float: false, top: 0, left: 0, width: 0 });
   const writingSurfaceRef = useRef<HTMLElement>(null);
@@ -844,6 +890,13 @@ export function ManuscriptEditor({
       versionRef.current = response.chapter.version;
       setVersion(response.chapter.version);
       patchSavedChapter(active.id, response.chapter.version, response.chapter.updatedAt);
+      setApplyUndo({
+        from: range.from,
+        to: range.from + alternative.length,
+        original: assist.snapshot.selectedText,
+        replacement: alternative,
+        suggestionId: assist.snapshot.suggestionId,
+      });
       setSelection(null);
       setAssist(null);
       assistAnchorRef.current = null;
@@ -934,16 +987,16 @@ export function ManuscriptEditor({
 
   useEffect(() => {
     if (!editor || !highlightExcerpt) return;
-    const index = editorPlainText(editor).indexOf(highlightExcerpt);
-    if (index < 0) return;
-    focusPlainRange(editor, index, index + highlightExcerpt.length);
-  }, [editor, highlightExcerpt]);
+    const found = locateExcerpt(editorPlainText(editor), highlightExcerpt, highlightHint || undefined);
+    if (!found) return;
+    focusPlainRange(editor, found.start, found.end);
+  }, [editor, highlightExcerpt, highlightHint]);
 
   return (
     <section className="writing-surface" ref={writingSurfaceRef}>
       {showTip && (
         <div className="studio-empty-tip" role="status">
-          <p>원고를 쓴 뒤 <b>현재 버전 분석</b>을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. 문장을 선택하면 <b>윤문</b>, <b>대사 다듬기</b>, <b>몰입감 살리기</b>도 직접 고를 수 있습니다.</p>
+          <p>원고를 쓴 뒤 <b>{FE15.analyzeChapter}</b>을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. 문장을 선택하면 <b>문장 다듬기</b>, <b>대사 다듬기</b>, <b>몰입감 높이기</b>도 직접 고를 수 있습니다.</p>
           <button className="btn btn-sm" onClick={onDismissTip}>닫기</button>
         </div>
       )}
@@ -956,6 +1009,40 @@ export function ManuscriptEditor({
             </div>
           </div>
           <div className="manuscript-pane-host">
+            {issues.length > 0 && (
+              <aside className="manuscript-gutter" aria-label="점검 표시">
+                <div className="segmented-control" aria-label="점검 필터">
+                  <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
+                  {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
+                    <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
+                      {category === "continuity" ? "연속" : category === "knowledge" ? "지식" : category === "style" ? "문체" : category === "unsupported" ? "근거" : "관계"}
+                    </button>
+                  ))}
+                </div>
+                {(issueFilter === "all" ? issues : issues.filter((issue) => issue.category === issueFilter))
+                  .filter((issue) => (issueResolution[issue.id] || issue.resolution) !== "ignored" && (issueResolution[issue.id] || issue.resolution) !== "resolved")
+                  .map((issue) => (
+                    <div key={issue.id} className="gutter-item">
+                    <button
+                      type="button"
+                      className={`gutter-mark gutter-${issue.severity}`}
+                      onClick={() => {
+                        onIssueJump?.(issue);
+                        if (!editor || !issue.excerpt) return;
+                        const found = locateExcerpt(editorPlainText(editor), issue.excerpt, { start: issue.start, end: issue.end });
+                        if (found) focusPlainRange(editor, found.start, found.end);
+                      }}
+                    >
+                      {issue.title}
+                    </button>
+                    <div className="gutter-actions">
+                      <button type="button" className="text-command" onClick={() => setIssueResolution((current) => ({ ...current, [issue.id]: "ignored" }))}>무시</button>
+                      <button type="button" className="text-command" onClick={() => setIssueResolution((current) => ({ ...current, [issue.id]: "resolved" }))}>해결됨</button>
+                    </div>
+                    </div>
+                  ))}
+              </aside>
+            )}
             <div
               ref={paneRef}
               className="manuscript-pane"
@@ -967,6 +1054,11 @@ export function ManuscriptEditor({
                 charCount={content.length}
                 findOpen={findOpen}
                 onToggleFind={() => setFindOpen((value) => !value)}
+                onManualSave={() => void saveNow({ checkpoint: "manual" })}
+                displayOpen={displayOpen}
+                formatOpen={formatOpen}
+                onToggleDisplay={() => { setDisplayOpen((value) => !value); setFormatOpen(false); }}
+                onToggleFormat={() => { setFormatOpen((value) => !value); setDisplayOpen(false); }}
               />
               {findOpen && <FindReplaceBar editor={editor} readOnly={readOnly} onClose={() => setFindOpen(false)} />}
               <div className="manuscript-editor-scroll">
@@ -986,20 +1078,22 @@ export function ManuscriptEditor({
               width: selectionToolbar.width,
             } : undefined}
           >
-            <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨 · 원하는 편집 방식을 고르세요` : "문장이나 문단을 선택한 뒤 윤문·대사·몰입 중 원하는 작업을 고르세요"}</span>
-            <div className="btn-row">
-              {ASSIST_ACTIONS.map((action) => (
-                <button
-                  key={action.key}
-                  className="btn btn-sm"
-                  title={action.hint}
-                  aria-label={`${action.label}: ${action.hint}`}
-                  onClick={() => void requestAssist(action.key)}
-                  disabled={!selection || !!assistBusy}
-                >
-                  {assistBusy === action.key ? <span className="spinner" /> : action.label}
-                </button>
-              ))}
+            <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨 · 원하는 편집 방식을 고르세요` : "도움을 받을 문장을 선택하세요"}</span>
+            <div className="assist-groups">
+              <div className="btn-row" aria-label="편집">
+                {ASSIST_EDIT.map((action) => (
+                  <button key={action.key} className="btn btn-sm" onClick={() => void requestAssist(action.key)} disabled={!selection || !!assistBusy}>
+                    {assistBusy === action.key ? <span className="spinner" /> : action.label}
+                  </button>
+                ))}
+              </div>
+              <div className="btn-row" aria-label="검사">
+                {ASSIST_CHECK.map((action) => (
+                  <button key={action.key} className="btn btn-sm" onClick={() => void requestAssist(action.key)} disabled={!selection || !!assistBusy}>
+                    {assistBusy === action.key ? <span className="spinner" /> : action.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>}
           {!readOnly && assist && (
@@ -1007,13 +1101,52 @@ export function ManuscriptEditor({
               <div className="panel-title panel-title-v2"><h2>{ASSIST_ACTIONS.find((action) => action.key === assist.action)?.label || "편집 의견"}</h2><ProviderTag fallback={assist.provider === "local"} /></div>
               {assistStale && <p className="uncertain">이 제안은 이전 선택 영역 기준입니다</p>}
               <p className={assist.available ? "cand-statement" : "uncertain"}>{assist.diagnosis}</p>
+              {assist.snapshot && (
+                <p className="assist-source"><span className="eyebrow">요청 원문</span>{assist.snapshot.selectedText}</p>
+              )}
               {assist.canonEvidence.map((evidence) => <div className="cite" key={evidence.id}><span className="coord">설정</span><span className="txt">{evidence.statement}</span></div>)}
-              {assist.alternatives.map((alternative, index) => (
-                <div className="alternative" key={`alt-${active?.id || "new"}-${index}`}>
-                  <div><span className="eyebrow">대안 {index + 1}</span><p>{alternative}</p></div>
-                  <button className="btn btn-approve" disabled={assistStale} onClick={() => void applyAlternative(alternative)}>이 문장으로 바꾸기</button>
-                </div>
-              ))}
+              {assist.alternatives.map((alternative, index) => {
+                const original = assist.snapshot?.selectedText || selection?.text || "";
+                const delta = characterDelta(original, alternative);
+                return (
+                  <div className="alternative" key={`alt-${active?.id || "new"}-${index}`}>
+                    <div>
+                      <span className="eyebrow">대안 {index + 1} · {delta >= 0 ? `+${delta}` : delta}자</span>
+                      <p className="inline-diff">
+                        {inlineDiff(original, alternative).map((part, partIndex) => (
+                          part.type === "eq" ? <span key={partIndex}>{part.text}</span>
+                            : part.type === "del" ? <del key={partIndex}>{part.text}</del>
+                              : <ins key={partIndex}>{part.text}</ins>
+                        ))}
+                      </p>
+                    </div>
+                    <div className="btn-row">
+                      <button className="btn btn-approve" disabled={assistStale} onClick={() => void applyAlternative(alternative)}>적용</button>
+                      <button className="btn btn-sm" onClick={() => void navigator.clipboard.writeText(alternative)}>복사</button>
+                      <button className="btn btn-sm" disabled={!selection || !!assistBusy} onClick={() => void requestAssist(assist.action)}>다시 제안</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {!readOnly && applyUndo && (
+            <div className="assist-undo">
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="assist-undo"
+                onClick={() => {
+                  if (!editor) return;
+                  editor.chain().focus().insertContentAt({ from: applyUndo.from, to: applyUndo.to }, applyUndo.original).run();
+                  syncEditorSnapshot(editor);
+                  void saveNow({ checkpoint: "manual" });
+                  setApplyUndo(null);
+                  flash("적용 전 문장으로 되돌렸습니다.");
+                }}
+              >
+                되돌리기
+              </button>
             </div>
           )}
           {!readOnly && <div className="writing-footer">
@@ -1024,7 +1157,7 @@ export function ManuscriptEditor({
               </select>
               <button className="btn btn-sm" onClick={() => void restoreRevision()} disabled={!revisionId}>복원</button>
             </div>
-            <button className="btn btn-primary" onClick={() => void analyze()} disabled={!!busy || content.trim().length < 10}>{busy ? <span className="spinner" /> : lastAnalyzed ? "현재 버전 다시 분석" : "현재 버전 분석"}</button>
+            <button className="btn btn-primary" onClick={() => void analyze()} disabled={!!busy || content.trim().length < 10}>{busy ? <span className="spinner" /> : lastAnalyzed ? FE15.reanalyzeChapter : FE15.analyzeChapter}</button>
           </div>}
         </>
       ) : (

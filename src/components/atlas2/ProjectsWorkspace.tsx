@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { client } from "./client";
-import type { Project } from "@/lib/atlas2/types";
+import type { Project, ProjectSummary } from "@/lib/atlas2/types";
+import { continueHref, readLastStudio } from "@/lib/atlas2/last-studio";
 import { studioHref } from "@/lib/atlas2/studio-url";
+import { FE15 } from "@/lib/atlas2/studio-copy";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ProjectManager } from "./ProjectManager";
 import { useAtlasSession } from "./useAtlasSession";
@@ -16,11 +18,25 @@ export default function ProjectsWorkspace() {
   const { refreshRecents } = session;
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
+  const [archived, setArchived] = useState<ProjectSummary[]>([]);
 
   const flash = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
     window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const refreshArchived = useCallback(async () => {
+    try {
+      const response = await client.listProjects(true);
+      setArchived(response.projects);
+    } catch {
+      setArchived([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (session.canAccess) void refreshArchived();
+  }, [session.canAccess, refreshArchived, session.recents.length]);
 
   const enterStudio = useCallback((project: Project) => {
     router.push(studioHref(project.id, project.manuscripts[0]?.id ?? null) as Route);
@@ -30,12 +46,20 @@ export default function ProjectsWorkspace() {
     router.push(studioHref(id, null) as Route);
   }, [router]);
 
+  const continueProject = useCallback((project: ProjectSummary) => {
+    const last = readLastStudio();
+    const href = last?.projectId === project.id
+      ? continueHref(last, project.id, project.recentChapterId)
+      : continueHref(null, project.id, project.recentChapterId);
+    router.push(href as Route);
+  }, [router]);
+
   const start = useCallback(async (topic: string) => {
     setBusy("작품 만드는 중");
     try {
       const res = await client.startProject(topic);
       await refreshRecents();
-      flash(res.fallback ? "간편 모드로 초안을 만들었어요" : "AI가 기획 초안을 만들었어요");
+      flash(res.fallback ? `${FE15.ruleBased}로 초안을 만들었어요` : "AI가 기획 초안을 만들었어요");
       enterStudio(res.project);
     } catch (e) {
       flash((e as Error).message, true);
@@ -81,18 +105,33 @@ export default function ProjectsWorkspace() {
     }
   }, [enterStudio, flash, refreshRecents]);
 
-  const deleteProject = useCallback(async (id: string) => {
-    setBusy("삭제 중");
+  const archiveProject = useCallback(async (id: string) => {
+    setBusy("보관 중");
     try {
       await client.deleteProject(id);
       await refreshRecents();
-      flash("작품을 목록에서 삭제했습니다.");
+      await refreshArchived();
+      flash("작품을 보관했습니다. 30일 안에 되돌릴 수 있습니다.");
     } catch (e) {
       flash((e as Error).message, true);
     } finally {
       setBusy(null);
     }
-  }, [flash, refreshRecents]);
+  }, [flash, refreshArchived, refreshRecents]);
+
+  const restoreProject = useCallback(async (id: string) => {
+    setBusy("복원 중");
+    try {
+      await client.unarchiveProject(id);
+      await refreshRecents();
+      await refreshArchived();
+      flash("작품을 목록으로 되돌렸습니다.");
+    } catch (e) {
+      flash((e as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  }, [flash, refreshArchived, refreshRecents]);
 
   if (session.authMode === "loading") {
     return <div className="home" data-testid="auth-loading" />;
@@ -110,10 +149,13 @@ export default function ProjectsWorkspace() {
     <>
       <ProjectManager
         projects={session.recents}
+        archived={archived}
         busy={busy}
         onRefresh={refreshRecents}
         onOpen={openProject}
-        onDelete={(id) => void deleteProject(id)}
+        onContinue={continueProject}
+        onArchive={(id) => void archiveProject(id)}
+        onRestore={(id) => void restoreProject(id)}
         onStart={start}
         onStartFromManuscript={startFromManuscript}
         onStartFromBatch={startFromBatch}

@@ -12,13 +12,20 @@ export const dynamic = "force-dynamic";
 
 const ACTIONS: ManuscriptAssistAction[] = [
   "polish",
+  "polish-sentence",
+  "polish-dialogue",
   "dialogue",
+  "raise-immersion",
   "immersion",
+  "mobile-breath",
   "webnovel-flow",
   "clarify",
   "preserve-tone",
   "diagnose",
   "canon-check",
+  "canon-conflict",
+  "pov-diagnose",
+  "redundancy-diagnose",
 ];
 
 export async function POST(

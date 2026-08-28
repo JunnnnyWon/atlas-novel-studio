@@ -31,7 +31,7 @@ const PROOF = [
   },
   {
     title: "키가 없어도 열립니다",
-    body: "모델이 없으면 간편 모드로 전환되고, 그 사실을 화면에 그대로 보여줍니다.",
+    body: "모델이 없으면 규칙 기반 분석으로 전환되고, 그 사실을 화면에 그대로 보여줍니다.",
     image: "/landing/proof-studio.jpg",
   },
   {
@@ -89,7 +89,7 @@ export default function Landing({
           <a href="#work">작업</a>
           <strong className="nav-brand">ATLAS</strong>
           <a href="#services">방식</a>
-          <a href={PROJECT_MANAGER_PATH}>프로젝트 관리</a>
+          <a href={PROJECT_MANAGER_PATH}>내 작품</a>
           <ThemeToggle theme={theme} onThemeChange={setTheme} className="theme-toggle" />
         </nav>
       </header>
@@ -113,7 +113,7 @@ export default function Landing({
               <p className="hero-subtitle">자료에 없는 설정은 만들지 않습니다</p>
               <div className="hero-cta">
                 <MagneticButton className="btn-hero-primary" onClick={goProjects}>
-                  프로젝트 관리
+                  내 작품
                 </MagneticButton>
                 <button
                   type="button"
@@ -150,7 +150,7 @@ export default function Landing({
               </div>
               <div className="principle-card">
                 <span className="principle-number">04</span>
-                <p>키가 없으면 간편 모드로<br />정직하게 전환합니다</p>
+                <p>키가 없으면 규칙 기반 분석으로<br />정직하게 전환합니다</p>
               </div>
             </div>
           </div>

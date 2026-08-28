@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { listProjects, newId, saveProject } from "@/lib/atlas2/store";
+import { listArchivedProjects, listProjects, newId, saveProject } from "@/lib/atlas2/store";
 import { runGenesis } from "@/lib/atlas2/ai";
 import type { Project } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Actor } from "@/lib/atlas2/access";
@@ -11,7 +11,11 @@ export async function GET(request: Request) {
   const auth = await requireAtlas2Actor(request);
   if (!auth.ok) return auth.response;
 
-  return NextResponse.json({ projects: await listProjects(auth.actor.userId) });
+  const archived = new URL(request.url).searchParams.get("archived") === "1";
+  const projects = archived
+    ? await listArchivedProjects(auth.actor.userId)
+    : await listProjects(auth.actor.userId);
+  return NextResponse.json({ projects });
 }
 
 export async function POST(request: Request) {

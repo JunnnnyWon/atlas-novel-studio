@@ -156,4 +156,16 @@ describe("source lifecycle", () => {
     expect(again.report.sourcesActive).toBe(1);
     expect(again.report.canonRevalidated).toBe(0);
   });
+
+  it("excludes retired canon from ask and review evidence", () => {
+    const src = source({ id: "src-1" });
+    const current = project({
+      sources: [src],
+      candidates: [
+        candidate({ id: "live", status: "approved", evidenceSourceIds: ["src-1"], evidence: ["src-1-span"] }),
+        candidate({ id: "dead", status: "retired", evidenceSourceIds: ["src-1"], evidence: ["src-1-span"] }),
+      ],
+    });
+    expect(freshApprovedCanon(current).map((item) => item.id)).toEqual(["live"]);
+  });
 });
