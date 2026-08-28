@@ -71,9 +71,15 @@ describe("manuscriptAssistMessages", () => {
       before: "회의가 시작됐다.",
       after: "방 안이 조용해졌다.",
     };
-    const dialogue = manuscriptAssistMessages({ ...base, action: "dialogue" }).at(-1)?.content || "";
-    const immersion = manuscriptAssistMessages({ ...base, action: "immersion" }).at(-1)?.content || "";
-    const flow = manuscriptAssistMessages({ ...base, action: "webnovel-flow" }).at(-1)?.content || "";
+    const dialogue = manuscriptAssistMessages({ ...base, action: "dialogue" })
+      .map((message) => message.content)
+      .join("\n");
+    const immersion = manuscriptAssistMessages({ ...base, action: "immersion" })
+      .map((message) => message.content)
+      .join("\n");
+    const flow = manuscriptAssistMessages({ ...base, action: "webnovel-flow" })
+      .map((message) => message.content)
+      .join("\n");
 
     expect(dialogue).toContain("설명조 대사와 지문-대사 간 정보 반복");
     expect(immersion).toContain("정보 공개 타이밍");
