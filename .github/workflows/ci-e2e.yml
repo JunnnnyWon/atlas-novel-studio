@@ -27,7 +27,6 @@ jobs:
     env:
       CI: "true"
       NEXT_TELEMETRY_DISABLED: "1"
-      ATLAS_BETA_ACCESS_TOKEN: atlas-e2e-token
       ATLAS_E2E_BETA_TOKEN: atlas-e2e-token
       ATLAS_E2E_BASE_URL: http://127.0.0.1:3000
       ATLAS_E2E_TENANT: github-actions-writer
@@ -65,6 +64,8 @@ jobs:
         run: npm run build
 
       - name: Start production server
+        env:
+          ATLAS_BETA_ACCESS_TOKEN: ${{ env.ATLAS_E2E_BETA_TOKEN }}
         run: |
           npm run start > /tmp/atlas-next.log 2>&1 &
           echo $! > /tmp/atlas-next.pid

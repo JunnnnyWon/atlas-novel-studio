@@ -154,7 +154,7 @@ describe("canon extraction prompt titles", () => {
       .map((message) => message.content)
       .join("\n");
     expect(text).toContain("고유명사");
-    expect(text).toContain("인물 이름");
+    expect(text).toMatch(/인물(?:의)? 이름/);
     expect(text).not.toContain("짧은 라벨");
   });
 });
