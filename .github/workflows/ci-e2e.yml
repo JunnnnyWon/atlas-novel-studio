@@ -31,8 +31,8 @@ jobs:
       ATLAS_E2E_BETA_TOKEN: atlas-e2e-token
       ATLAS_E2E_BASE_URL: http://127.0.0.1:3000
       ATLAS_E2E_TENANT: github-actions-writer
-      ATLAS2_DATA_DIR: ${{ runner.temp }}/atlas2-data
-      ATLAS_SESSION_REVOCATION_PATH: ${{ runner.temp }}/session-revocations.json
+      ATLAS2_DATA_DIR: /tmp/atlas2-data
+      ATLAS_SESSION_REVOCATION_PATH: /tmp/session-revocations.json
 
     steps:
       - name: Check out merged main
