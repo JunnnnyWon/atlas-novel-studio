@@ -1,3 +1,4 @@
+import { backfillProjectLifecycle } from "./source-lifecycle";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AtlasProjectRole } from "@/lib/atlas-auth";
@@ -71,7 +72,7 @@ export function newId(prefix: string) {
 export function normalizeProject(project: Project): Project {
   const overviewStatus = project.overviewStatus
     || (project.creationMode === "manuscript" ? "empty" : "ready");
-  return {
+  const normalized: Project = {
     ...project,
     creationMode: project.creationMode === "manuscript" ? "manuscript" : "idea",
     manuscripts: Array.isArray(project.manuscripts)
@@ -85,6 +86,7 @@ export function normalizeProject(project: Project): Project {
     overviewStatus,
     overviewSuggestion: project.overviewSuggestion,
   };
+  return backfillProjectLifecycle(normalized).project;
 }
 
 function summary(project: Project, role?: AtlasProjectRole): ProjectSummary {
@@ -94,9 +96,9 @@ function summary(project: Project, role?: AtlasProjectRole): ProjectSummary {
     genre: project.genre,
     topic: project.topic,
     updatedAt: project.updatedAt,
-    sourceCount: project.sources.length,
+    sourceCount: project.sources.filter((source) => (source.state || "active") === "active").length,
     canonCount: project.candidates.filter((candidate) => candidate.status === "approved").length,
-    manuscriptCount: project.manuscripts.length,
+    manuscriptCount: project.manuscripts.filter((chapter) => !chapter.deletedAt).length,
     role,
   };
 }
@@ -295,8 +297,10 @@ async function syncManuscripts(
 ) {
   const stored = await client.query<{
     id: string; title: string; chapter_order: number; version: number; last_analyzed_revision_id: string | null;
-    content: string; content_rich: unknown | null;
-  }>(`SELECT id, title, chapter_order, version, last_analyzed_revision_id, content, content_rich
+    content: string; content_rich: unknown | null; deleted_at: Date | null;
+    active_analysis_source_id: string | null; analyzed_version: number | null;
+  }>(`SELECT id, title, chapter_order, version, last_analyzed_revision_id, content, content_rich, deleted_at,
+      active_analysis_source_id, analyzed_version
       FROM atlas_manuscript_chapters WHERE project_id = $1`, [projectId]);
   const storedById = new Map(stored.rows.map((row) => [row.id, row]));
   const orderChanged = chapters.some((chapter) => storedById.get(chapter.id)?.chapter_order !== chapter.order);
@@ -306,27 +310,41 @@ async function syncManuscripts(
   for (const chapter of chapters) {
     const previous = storedById.get(chapter.id);
     const richEqual = JSON.stringify(previous?.content_rich ?? null) === JSON.stringify(chapter.contentRich ?? null);
+    const deletedEqual = Boolean(previous?.deleted_at) === Boolean(chapter.deletedAt);
     if (!orderChanged && previous && previous.version === chapter.version && previous.title === chapter.title
       && previous.chapter_order === chapter.order && previous.content === chapter.content && richEqual
-      && previous.last_analyzed_revision_id === (chapter.lastAnalyzedRevisionId || null)) continue;
+      && previous.last_analyzed_revision_id === (chapter.lastAnalyzedRevisionId || null)
+      && deletedEqual
+      && previous.active_analysis_source_id === (chapter.activeAnalysisSourceId || null)
+      && previous.analyzed_version === (chapter.analyzedVersion ?? null)) continue;
     await client.query(
       `INSERT INTO atlas_manuscript_chapters
-       (id, project_id, title, chapter_order, content, content_rich, version, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, to_timestamp($8 / 1000.0), to_timestamp($9 / 1000.0))
+       (id, project_id, title, chapter_order, content, content_rich, version, created_at, updated_at,
+        deleted_at, active_analysis_source_id, analyzed_version)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, to_timestamp($8 / 1000.0), to_timestamp($9 / 1000.0),
+        to_timestamp($10::double precision / 1000.0), $11, $12)
        ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, chapter_order = EXCLUDED.chapter_order,
-         content = EXCLUDED.content, content_rich = EXCLUDED.content_rich, version = EXCLUDED.version, updated_at = EXCLUDED.updated_at`,
+         content = EXCLUDED.content, content_rich = EXCLUDED.content_rich, version = EXCLUDED.version,
+         updated_at = EXCLUDED.updated_at, deleted_at = EXCLUDED.deleted_at,
+         active_analysis_source_id = EXCLUDED.active_analysis_source_id, analyzed_version = EXCLUDED.analyzed_version`,
       [chapter.id, projectId, chapter.title, chapter.order, chapter.content,
         chapter.contentRich ? JSON.stringify(chapter.contentRich) : null,
-        chapter.version, chapter.createdAt, chapter.updatedAt],
+        chapter.version, chapter.createdAt, chapter.updatedAt, chapter.deletedAt ?? null,
+        chapter.activeAnalysisSourceId || null, chapter.analyzedVersion ?? null],
     );
   }
   for (const revision of revisions) {
     await client.query(
       `INSERT INTO atlas_manuscript_revisions
-       (id, project_id, chapter_id, content, version, reason, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7 / 1000.0))
+       (id, project_id, chapter_id, content, content_rich, title, checksum, version, reason, created_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, to_timestamp($10 / 1000.0))
        ON CONFLICT (id) DO NOTHING`,
-      [revision.id, projectId, revision.chapterId, revision.content, revision.version, revision.reason, revision.createdAt],
+      [
+        revision.id, projectId, revision.chapterId, revision.content,
+        revision.contentRich ? JSON.stringify(revision.contentRich) : null,
+        revision.title || null, revision.checksum || null,
+        revision.version, revision.reason, revision.createdAt,
+      ],
     );
   }
   for (const chapter of chapters) {
@@ -337,7 +355,7 @@ async function syncManuscripts(
     );
   }
   await client.query(
-    `DELETE FROM atlas_manuscript_chapters WHERE project_id = $1 AND NOT (id = ANY($2::text[]))`,
+    `DELETE FROM atlas_manuscript_chapters WHERE project_id = $1 AND deleted_at IS NULL AND NOT (id = ANY($2::text[]))`,
     [projectId, chapters.map((chapter) => chapter.id)],
   );
   await client.query(
@@ -347,16 +365,23 @@ async function syncManuscripts(
 }
 
 async function syncSourcesAndCandidates(client: import("pg").PoolClient, project: Project) {
-  for (const source of project.sources) {
+  const inactive = project.sources.filter((source) => source.state && source.state !== "active");
+  const active = project.sources.filter((source) => !source.state || source.state === "active");
+  for (const source of inactive.concat(active)) {
     await client.query(
       `INSERT INTO atlas2_sources
-       (id, project_id, label, kind, text, manuscript_chapter_id, manuscript_revision_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8 / 1000.0), NOW())
+       (id, project_id, label, kind, text, manuscript_chapter_id, manuscript_revision_id, created_at, updated_at,
+        lineage_key, state, deactivated_at, superseded_by_source_id, manuscript_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8 / 1000.0), NOW(),
+        $9, $10, to_timestamp($11::double precision / 1000.0), $12, $13)
        ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label, kind = EXCLUDED.kind, text = EXCLUDED.text,
          manuscript_chapter_id = EXCLUDED.manuscript_chapter_id,
-         manuscript_revision_id = EXCLUDED.manuscript_revision_id, updated_at = NOW()`,
+         manuscript_revision_id = EXCLUDED.manuscript_revision_id, updated_at = NOW(),
+         lineage_key = EXCLUDED.lineage_key, state = EXCLUDED.state, deactivated_at = EXCLUDED.deactivated_at,
+         superseded_by_source_id = EXCLUDED.superseded_by_source_id, manuscript_version = EXCLUDED.manuscript_version`,
       [source.id, project.id, source.label, source.kind, source.text, source.manuscriptChapterId || null,
-        source.manuscriptRevisionId || null, source.createdAt],
+        source.manuscriptRevisionId || null, source.createdAt, source.lineageKey, source.state || "active",
+        source.deactivatedAt ?? null, source.supersededBySourceId || null, source.manuscriptVersion ?? null],
     );
     for (const span of source.spans) {
       await client.query(
@@ -377,17 +402,19 @@ async function syncSourcesAndCandidates(client: import("pg").PoolClient, project
     await client.query(
       `INSERT INTO atlas2_canon_candidates
        (id, project_id, kind, title, statement, detail, tags, confidence, confidence_source,
-        evidence, status, origin, created_at, updated_at)
+        evidence, status, origin, created_at, updated_at, evidence_source_ids, revalidation_reason)
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11, $12,
-         to_timestamp($13 / 1000.0), to_timestamp($14 / 1000.0))
+         to_timestamp($13 / 1000.0), to_timestamp($14 / 1000.0), $15::jsonb, $16)
        ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
          statement = EXCLUDED.statement, detail = EXCLUDED.detail, tags = EXCLUDED.tags,
          confidence = EXCLUDED.confidence, confidence_source = EXCLUDED.confidence_source,
          evidence = EXCLUDED.evidence, status = EXCLUDED.status, origin = EXCLUDED.origin,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at, evidence_source_ids = EXCLUDED.evidence_source_ids,
+         revalidation_reason = EXCLUDED.revalidation_reason`,
       [candidate.id, project.id, candidate.kind, candidate.title, candidate.statement, candidate.detail || null,
         JSON.stringify(candidate.tags), candidate.confidence, candidate.confidenceSource,
-        JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt],
+        JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt,
+        JSON.stringify(candidate.evidenceSourceIds || []), candidate.revalidationReason || null],
     );
   }
   await client.query(
@@ -485,21 +512,29 @@ export async function getProject(id: string): Promise<Project | null> {
     database.query(`SELECT id, title, chapter_order AS "order", content, content_rich AS "contentRich", version,
       (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
       (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
-      last_analyzed_revision_id AS "lastAnalyzedRevisionId"
+      last_analyzed_revision_id AS "lastAnalyzedRevisionId",
+      (extract(epoch FROM deleted_at) * 1000)::bigint AS "deletedAt",
+      active_analysis_source_id AS "activeAnalysisSourceId",
+      analyzed_version AS "analyzedVersion"
       FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`, [id]),
-    database.query(`SELECT id, chapter_id AS "chapterId", content, version, reason,
+    database.query(`SELECT id, chapter_id AS "chapterId", content, content_rich AS "contentRich",
+      title, checksum, version, reason,
       (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt"
       FROM atlas_manuscript_revisions WHERE project_id = $1 ORDER BY created_at`, [id]),
     database.query(`SELECT id, label, kind, text,
       (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
-      manuscript_chapter_id AS "manuscriptChapterId", manuscript_revision_id AS "manuscriptRevisionId"
+      manuscript_chapter_id AS "manuscriptChapterId", manuscript_revision_id AS "manuscriptRevisionId",
+      lineage_key AS "lineageKey", state,
+      (extract(epoch FROM deactivated_at) * 1000)::bigint AS "deactivatedAt",
+      superseded_by_source_id AS "supersededBySourceId", manuscript_version AS "manuscriptVersion"
       FROM atlas2_sources WHERE project_id = $1 ORDER BY created_at`, [id]),
     database.query(`SELECT id, source_id AS "sourceId", span_index AS index, start_offset AS start,
       end_offset AS end, text, hash FROM atlas2_source_spans WHERE project_id = $1 ORDER BY source_id, span_index`, [id]),
     database.query(`SELECT id, kind, title, statement, detail, tags, confidence,
       confidence_source AS "confidenceSource", evidence, status, origin,
       (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
-      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt"
+      (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
+      evidence_source_ids AS "evidenceSourceIds", revalidation_reason AS "revalidationReason"
       FROM atlas2_canon_candidates WHERE project_id = $1 ORDER BY created_at`, [id]),
   ]);
   const spansBySource = new Map<string, typeof spans.rows>();
@@ -509,9 +544,19 @@ export async function getProject(id: string): Promise<Project | null> {
   }
   return normalizeProject({
     ...result.rows[0].project_state,
-    manuscripts: chapters.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) })),
+    manuscripts: chapters.rows.map((row) => ({
+      ...row,
+      createdAt: Number(row.createdAt),
+      updatedAt: Number(row.updatedAt),
+      deletedAt: row.deletedAt == null ? undefined : Number(row.deletedAt),
+    })),
     manuscriptRevisions: revisions.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt) })),
-    sources: sources.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), spans: spansBySource.get(String(row.id)) || [] })),
+    sources: sources.rows.map((row) => ({
+      ...row,
+      createdAt: Number(row.createdAt),
+      deactivatedAt: row.deactivatedAt == null ? undefined : Number(row.deactivatedAt),
+      spans: spansBySource.get(String(row.id)) || [],
+    })),
     candidates: candidates.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt), updatedAt: Number(row.updatedAt) })),
   } as Project);
 }
@@ -533,7 +578,7 @@ export async function listProjects(externalUserId?: string): Promise<ProjectSumm
       `SELECT p.project_state, m.role,
          (SELECT COUNT(*)::text FROM atlas2_sources s WHERE s.project_id = p.id) AS source_count,
          (SELECT COUNT(*)::text FROM atlas2_canon_candidates c WHERE c.project_id = p.id AND c.status = 'approved') AS canon_count,
-         (SELECT COUNT(*)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id) AS manuscript_count
+         (SELECT COUNT(*)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL) AS manuscript_count
        FROM atlas_projects p
        JOIN atlas2_project_memberships m ON m.project_id = p.id
        WHERE m.user_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC`,

@@ -5,7 +5,7 @@ import { client } from "./client";
 import type { CanonCandidate, CanonKind, Project } from "@/lib/atlas2/types";
 import { CANON_KIND_LABEL } from "@/lib/atlas2/types";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
-import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
+import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL, revalidationCanonCount } from "@/lib/atlas2/studio-copy";
 import { Coord, KindBadge } from "./studio-shared";
 
 export function InboxOverlay({
@@ -22,6 +22,7 @@ export function InboxOverlay({
   onClose: () => void;
 }) {
   const pending = project.candidates.filter((candidate) => candidate.status === "pending");
+  const revalidation = revalidationCanonCount(project.candidates);
   const [index, setIndex] = useState(0);
   const touchStartX = useRef(0);
   const spanIndex = useMemo(() => buildSpanIndex(project.sources), [project.sources]);
@@ -44,7 +45,10 @@ export function InboxOverlay({
     <div className={`inbox-overlay inbox-${presentation}`} role="dialog" aria-labelledby="inbox-title">
       <div className="inbox-card">
         <div className="content-toolbar">
-          <h2 id="inbox-title">{PENDING_INBOX_LABEL}</h2>
+          <h2 id="inbox-title">
+            {PENDING_INBOX_LABEL}
+            {revalidation > 0 && <span className="inbox-badge inbox-badge-warn"> 재확인 필요 {revalidation}</span>}
+          </h2>
           <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
         </div>
         {pending.length === 0 || !current ? (

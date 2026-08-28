@@ -18,4 +18,5 @@ undefined
 *.log
 .DS_Store
 tsconfig.tsbuildinfo
+*.tsbuildinfo
 .claude

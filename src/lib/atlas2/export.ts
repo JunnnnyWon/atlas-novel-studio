@@ -5,6 +5,7 @@
 
 import { approvedCanon } from "./types";
 import type { CanonKind, Project } from "./types";
+import { visibleChapters } from "./source-lifecycle";
 
 export type ExportSection = { heading: string; body: string };
 export type ExportContract = { title: string; subtitle: string; sections: ExportSection[] };
@@ -17,7 +18,27 @@ function bullet(lines: string[]): string {
   return lines.length ? lines.map((l) => `- ${l}`).join("\n") : "_(등록된 항목 없음)_";
 }
 
-export function buildContract(project: Project, selectedDraft?: string): ExportContract {
+export type ExportOptions = {
+  manuscripts?: boolean;
+  chapterIds?: string[];
+  includeUnverifiedCanon?: boolean;
+  jsonBackup?: boolean;
+};
+
+export function chaptersForExport(project: Project, chapterIds?: string[]) {
+  const live = visibleChapters(project);
+  if (!chapterIds?.length) return live;
+  const byId = new Map(live.map((chapter) => [chapter.id, chapter]));
+  return chapterIds.map((id) => byId.get(id)).filter((chapter): chapter is NonNullable<typeof chapter> => Boolean(chapter));
+}
+
+export function unverifiedCanonCount(project: Project) {
+  return project.candidates.filter((candidate) =>
+    candidate.status === "needs_revalidation" || candidate.status === "pending"
+  ).length;
+}
+
+export function buildContract(project: Project, selectedDraft?: string, options: ExportOptions = {}): ExportContract {
   const characters = canonOf(project, "character");
   const settings = canonOf(project, "setting");
   const relationships = canonOf(project, "relationship");
@@ -30,9 +51,7 @@ export function buildContract(project: Project, selectedDraft?: string): ExportC
 
   const episodeLines = project.episodeSeeds.length
     ? project.episodeSeeds.map((e) => `${e.no}화 · ${e.title} — ${e.beat}`)
-    : project.manuscripts
-      .slice()
-      .sort((a, b) => a.order - b.order)
+    : chaptersForExport(project, options.chapterIds)
       .map((chapter) => `${chapter.title} — ${chapter.content.trim().length.toLocaleString("ko-KR")}자`);
 
   const sections: ExportSection[] = [
@@ -48,6 +67,11 @@ export function buildContract(project: Project, selectedDraft?: string): ExportC
   ];
   if (selectedDraft && selectedDraft.trim()) {
     sections.push({ heading: "샘플 원고", body: selectedDraft.trim() });
+  }
+  if (options.manuscripts) {
+    for (const chapter of chaptersForExport(project, options.chapterIds)) {
+      sections.push({ heading: chapter.title, body: chapter.content || "_(빈 회차)_" });
+    }
   }
   sections.push({
     heading: "근거 요약",
@@ -191,5 +215,47 @@ export function renderDocx(contract: ExportContract): Buffer {
   ]);
 }
 
+export function buildJsonBackup(project: Project) {
+  return {
+    title: project.title,
+    manuscripts: visibleChapters(project).map((chapter) => ({
+      id: chapter.id,
+      title: chapter.title,
+      order: chapter.order,
+      content: chapter.content,
+      contentRich: chapter.contentRich ?? null,
+      version: chapter.version,
+    })),
+    revisions: project.manuscriptRevisions.map((revision) => ({
+      id: revision.id,
+      chapterId: revision.chapterId,
+      title: revision.title,
+      content: revision.content,
+      contentRich: revision.contentRich ?? null,
+      version: revision.version,
+      reason: revision.reason,
+      createdAt: revision.createdAt,
+    })),
+    settings: project.candidates.map((candidate) => ({
+      id: candidate.id,
+      kind: candidate.kind,
+      title: candidate.title,
+      statement: candidate.statement,
+      status: candidate.status,
+      evidenceSourceIds: candidate.evidenceSourceIds,
+    })),
+    sources: project.sources.map((source) => ({
+      id: source.id,
+      label: source.label,
+      kind: source.kind,
+      state: source.state,
+      lineageKey: source.lineageKey,
+      manuscriptChapterId: source.manuscriptChapterId,
+      createdAt: source.createdAt,
+    })),
+  };
+}
+
 export const DOCX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+

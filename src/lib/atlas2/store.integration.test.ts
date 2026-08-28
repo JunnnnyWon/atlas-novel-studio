@@ -2,6 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Project } from "./types";
 
 const databaseUrl = process.env.ATLAS2_TEST_DATABASE_URL;
+if (process.env.ATLAS2_REQUIRE_PG_TESTS === "1" && !databaseUrl) {
+  throw new Error("ATLAS2_TEST_DATABASE_URL is required. Postgres tests must not be skipped.");
+}
 const run = databaseUrl ? describe : describe.skip;
 
 describe("Atlas2 store integration gate", () => {

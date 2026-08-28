@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Project } from "@/lib/atlas2/types";
+import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
 import { chapterDeleteConfirmMessage, nextChapterIdAfterDelete } from "@/lib/atlas2/studio-copy";
 import { BatchImporter } from "./BatchImporter";
 import { client } from "./client";
@@ -29,15 +30,17 @@ export function ChapterList({
 }) {
   const [importerOpen, setImporterOpen] = useState(project.manuscripts.length === 0);
 
+  const chapters = visibleChapters(project);
+
   useEffect(() => {
-    if (project.manuscripts.length === 0) setImporterOpen(true);
-  }, [project.manuscripts.length]);
+    if (chapters.length === 0) setImporterOpen(true);
+  }, [chapters.length]);
 
   const removeChapter = async (chapter: { id: string; title: string }) => {
     if (readOnly) return;
     if (!window.confirm(chapterDeleteConfirmMessage(chapter.title))) return;
     const nextId = chapter.id === activeId
-      ? nextChapterIdAfterDelete(project.manuscripts.map((item) => item.id), chapter.id)
+      ? nextChapterIdAfterDelete(visibleChapters(project).map((item) => item.id), chapter.id)
       : null;
     try {
       const response = await client.deleteChapter(project.id, chapter.id);
@@ -55,7 +58,7 @@ export function ChapterList({
         {!readOnly && <button className="btn btn-sm" onClick={onAdd}>새 회차</button>}
       </div>
       <div className="chapter-list-body">
-        {project.manuscripts.map((chapter) => {
+        {chapters.map((chapter) => {
           return (
             <div key={chapter.id} className="chapter-item-row">
               <button

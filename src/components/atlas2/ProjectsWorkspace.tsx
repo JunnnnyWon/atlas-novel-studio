@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { client } from "./client";
 import type { Project } from "@/lib/atlas2/types";
 import { studioHref } from "@/lib/atlas2/studio-url";
-import { AccessGate, SessionGate } from "./AccessGate";
+import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ProjectManager } from "./ProjectManager";
 import { useAtlasSession } from "./useAtlasSession";
 
@@ -95,11 +95,15 @@ export default function ProjectsWorkspace() {
   }, [flash, refreshRecents]);
 
   if (session.authMode === "loading") {
-    return <div className="home" />;
+    return <div className="home" data-testid="auth-loading" />;
+  }
+
+  if (session.authMode === "error") {
+    return <NetworkErrorGate onRetry={session.retryHealth} />;
   }
 
   if (!session.canAccess) {
-    return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} />;
+    return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} error={session.betaError} />;
   }
 
   return (
@@ -114,6 +118,8 @@ export default function ProjectsWorkspace() {
         onStartFromManuscript={startFromManuscript}
         onStartFromBatch={startFromBatch}
         sessionUser={session.sessionUser}
+        loadState={session.projectsState}
+        onRetryProjects={() => void session.refreshRecents()}
       />
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </>

@@ -56,9 +56,10 @@ export function mergeStudioSearch(current: StudioSearch, patch: Partial<StudioSe
 }
 
 export function resolveStudioChapterId(
-  manuscripts: Array<{ id: string }>,
+  manuscripts: Array<{ id: string; deletedAt?: number }>,
   requestedId?: string | null
 ): string | null {
-  if (requestedId && manuscripts.some((chapter) => chapter.id === requestedId)) return requestedId;
-  return manuscripts[0]?.id ?? null;
+  const live = manuscripts.filter((chapter) => !chapter.deletedAt);
+  if (requestedId && live.some((chapter) => chapter.id === requestedId)) return requestedId;
+  return live[0]?.id ?? null;
 }

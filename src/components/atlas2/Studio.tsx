@@ -13,9 +13,9 @@ import {
   type DockPanel,
   type StudioSearch,
 } from "@/lib/atlas2/studio-url";
-import { PENDING_INBOX_LABEL, pendingCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme } from "@/lib/atlas2/studio-copy";
+import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme } from "@/lib/atlas2/studio-copy";
 import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
-import { AccessGate, SessionGate } from "./AccessGate";
+import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ChapterList } from "./ChapterList";
 import { ThemeToggle } from "./ThemeToggle";
 import { Dock, DockTabs, ExportDialog, SourcesDialog } from "./Dock";
@@ -43,6 +43,7 @@ export function Studio() {
   const [chapterMenu, setChapterMenu] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [highlightExcerpt, setHighlightExcerpt] = useState<string | null>(null);
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [showTip, setShowTip] = useState(false);
   const [isDesktop, setIsDesktop] = useState(true);
@@ -167,7 +168,9 @@ export function Studio() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [project, projectRole]);
+    // Poll keys are id and manuscript count. Full `project` would restart on every save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.id, project?.manuscripts.length, projectRole]);
 
   const applyTheme = (value: StudioTheme) => {
     setTheme(value);
@@ -176,7 +179,8 @@ export function Studio() {
   };
 
   if (session.authMode === "loading") return <div className="studio-boot" />;
-  if (!session.canAccess) return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} />;
+  if (session.authMode === "error") return <NetworkErrorGate onRetry={session.retryHealth} />;
+  if (!session.canAccess) return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} error={session.betaError} />;
   if (loadError) {
     return (
       <div className="studio-boot">
@@ -189,7 +193,10 @@ export function Studio() {
 
   const readOnly = projectRole === "viewer";
   const pending = pendingCanonCount(project.candidates);
-  const activeChapter = project.manuscripts.find((chapter) => chapter.id === requestedChapterId) || project.manuscripts[0] || null;
+  const revalidation = revalidationCanonCount(project.candidates);
+  const activeChapter = project.manuscripts.find((chapter) => chapter.id === requestedChapterId && !chapter.deletedAt)
+    || project.manuscripts.find((chapter) => !chapter.deletedAt)
+    || null;
   const focus = search.focus;
   const showList = isDesktop && !focus;
   const showDock = !focus;
@@ -254,6 +261,9 @@ export function Studio() {
               {PENDING_INBOX_LABEL} {pending}
             </button>
           )}
+          {revalidation > 0 && (
+            <span className="inbox-badge inbox-badge-warn">재확인 필요 {revalidation}</span>
+          )}
           {!session.meta?.llm && <span className="chip local"><span className="dot" />간편 모드</span>}
           <ThemeToggle theme={theme} onThemeChange={applyTheme} />
           <button className={`btn btn-sm ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
@@ -307,6 +317,12 @@ export function Studio() {
               readOnly={readOnly}
               draft={draft}
               onOpenSources={() => setSourcesOpen(true)}
+              onJumpToCitation={(citation) => {
+                const source = project.sources.find((item) => item.spans.some((span) => span.id === citation.id) || item.id === citation.id);
+                const chapterId = source?.manuscriptChapterId || (citation.id && project.manuscripts.some((chapter) => chapter.id === citation.id) ? citation.id : null);
+                if (chapterId) go({ chapterId }, "push");
+                setHighlightExcerpt(citation.text.slice(0, 80));
+              }}
             />
           </div>
         )}
@@ -339,6 +355,7 @@ export function Studio() {
               onDraftChange={setDraft}
               showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
               onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
+              highlightExcerpt={highlightExcerpt}
             />
           </div>
         </div>

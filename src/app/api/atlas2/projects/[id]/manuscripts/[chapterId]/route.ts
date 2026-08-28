@@ -1,12 +1,62 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
+import { createRecoveryDraft, recoveryFeatureOn } from "@/lib/atlas2/recovery-drafts";
+import { softDeleteChapter } from "@/lib/atlas2/source-lifecycle";
 import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
+import type { ManuscriptRichContent } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteParams = { params: Promise<{ id: string; chapterId: string }> };
+
+function slimChapter(chapter: { id: string; version: number; updatedAt: number }) {
+  return {
+    chapter: { id: chapter.id, version: chapter.version, updatedAt: chapter.updatedAt },
+    serverVersion: chapter.version,
+  };
+}
+
+async function conflictResponse(input: {
+  projectId: string;
+  chapterId: string;
+  actorId: string;
+  deviceId?: string;
+  baseVersion: number;
+  title: string;
+  content: string;
+  contentRich: ManuscriptRichContent | null;
+  serverChapter: { id: string; title: string; content: string; contentRich?: ManuscriptRichContent | null; version: number; updatedAt: number };
+}) {
+  let recoveryDraftId: string | undefined;
+  if (recoveryFeatureOn()) {
+    const draft = await createRecoveryDraft({
+      projectId: input.projectId,
+      chapterId: input.chapterId,
+      actorId: input.actorId,
+      deviceId: input.deviceId,
+      baseVersion: input.baseVersion,
+      serverVersion: input.serverChapter.version,
+      title: input.title,
+      content: input.content,
+      contentRich: input.contentRich,
+    });
+    recoveryDraftId = draft.id;
+  }
+  return NextResponse.json({
+    error: "version-conflict",
+    recoveryDraftId,
+    serverChapter: {
+      id: input.serverChapter.id,
+      title: input.serverChapter.title,
+      content: input.serverChapter.content,
+      contentRich: input.serverChapter.contentRich ?? null,
+      version: input.serverChapter.version,
+      updatedAt: input.serverChapter.updatedAt,
+    },
+  }, { status: 409 });
+}
 
 export async function PATCH(request: Request, { params }: RouteParams) {
   const { id, chapterId } = await params;
@@ -22,7 +72,8 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     content?: string;
     contentRich?: Record<string, unknown> | null;
     order?: number;
-    checkpoint?: "ai-apply" | "manual";
+    checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
+    deviceId?: string;
   };
   try {
     body = await request.json();
@@ -33,6 +84,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   if (typeof body.content === "string" && body.content.length > 500_000) {
     return NextResponse.json({ error: "한 회차 원고는 50만 자까지 저장할 수 있습니다." }, { status: 413 });
   }
+  const current = findChapter(project, chapterId);
   const result = updateChapter({
     project,
     chapterId,
@@ -44,17 +96,42 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     checkpoint: body.checkpoint,
   });
   if (!result.ok) {
-    const status = result.reason === "version-conflict" ? 409 : 404;
-    const error = result.reason === "version-conflict"
-      ? "다른 창에서 원고가 수정되었습니다. 작품을 다시 열어 최신 내용을 확인하세요."
-      : "회차를 찾을 수 없습니다.";
-    return NextResponse.json({ error }, { status });
+    if (result.reason === "version-conflict" && current) {
+      return conflictResponse({
+        projectId: id,
+        chapterId,
+        actorId: auth.actor.userId,
+        deviceId: body.deviceId || request.headers.get("x-atlas-device-id") || undefined,
+        baseVersion: body.baseVersion!,
+        title: typeof body.title === "string" ? body.title : current.title,
+        content: typeof body.content === "string" ? body.content : current.content,
+        contentRich: body.contentRich === undefined ? (current.contentRich ?? null) : body.contentRich,
+        serverChapter: current,
+      });
+    }
+    return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
   }
   try {
-    return NextResponse.json({ project: await saveProject(project, auth.actor.userId), chapter: result.chapter });
+    await saveProject(project, auth.actor.userId);
+    return NextResponse.json(slimChapter(result.chapter));
   } catch (error) {
     if (error instanceof Atlas2WriteConflictError) {
-      return NextResponse.json({ error: "다른 창에서 작품이 수정되었습니다. 최신 내용을 다시 불러오세요." }, { status: 409 });
+      const latest = await getProject(id);
+      const serverChapter = latest ? findChapter(latest, chapterId) : current;
+      if (serverChapter) {
+        return conflictResponse({
+          projectId: id,
+          chapterId,
+          actorId: auth.actor.userId,
+          deviceId: body.deviceId || request.headers.get("x-atlas-device-id") || undefined,
+          baseVersion: body.baseVersion!,
+          title: typeof body.title === "string" ? body.title : serverChapter.title,
+          content: typeof body.content === "string" ? body.content : serverChapter.content,
+          contentRich: body.contentRich === undefined ? (serverChapter.contentRich ?? null) : body.contentRich,
+          serverChapter,
+        });
+      }
+      return NextResponse.json({ error: "version-conflict" }, { status: 409 });
     }
     throw error;
   }
@@ -68,11 +145,22 @@ export async function DELETE(request: Request, { params }: RouteParams) {
   if (!auth.ok) return auth.response;
   const project = await getProject(id);
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
-  const chapter = findChapter(project, chapterId);
+  const chapter = findChapter(project, chapterId, { includeDeleted: true });
   if (!chapter) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
-  project.manuscripts = project.manuscripts
-    .filter((item) => item.id !== chapterId)
-    .map((item, index) => ({ ...item, order: index }));
-  project.manuscriptRevisions = project.manuscriptRevisions.filter((item) => item.chapterId !== chapterId);
+  const permanent = new URL(request.url).searchParams.get("permanent") === "1";
+  if (permanent) {
+    if (auth.role !== "owner") {
+      return NextResponse.json({ error: "영구 삭제는 작품 관리자만 할 수 있습니다." }, { status: 403 });
+    }
+    project.manuscripts = project.manuscripts
+      .filter((item) => item.id !== chapterId)
+      .map((item, index) => ({ ...item, order: item.deletedAt ? item.order : index }));
+    const live = project.manuscripts.filter((item) => !item.deletedAt);
+    live.forEach((item, index) => { item.order = index; });
+    project.manuscriptRevisions = project.manuscriptRevisions.filter((item) => item.chapterId !== chapterId);
+  } else {
+    const result = softDeleteChapter(project, chapterId);
+    if (!result.ok) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
+  }
   return NextResponse.json({ project: await saveProject(project, auth.actor.userId) });
 }

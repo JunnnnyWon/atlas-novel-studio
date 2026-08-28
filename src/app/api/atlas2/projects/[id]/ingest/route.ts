@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import { runExtract } from "@/lib/atlas2/ai";
 import { buildSource, extractFailureMessage, extractFile, MAX_MANUSCRIPT_CHARS, sourceOrdinalFromId } from "@/lib/atlas2/text";
+import { attachSourceLifecycle } from "@/lib/atlas2/source-lifecycle";
 import type { Source, SourceKind } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 
@@ -62,14 +63,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const sourceId = newId("src");
-  const source: Source = buildSource({
+  const source: Source = attachSourceLifecycle(buildSource({
     id: sourceId,
     ordinal: sourceOrdinalFromId(sourceId),
     label,
     kind,
     text,
     createdAt: Date.now(),
-  });
+  }));
   project.sources.push(source);
 
   const extraction = await runExtract(project, source);

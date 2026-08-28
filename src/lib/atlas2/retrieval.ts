@@ -2,6 +2,7 @@
 // Honest about what it is: lexical token + character-bigram overlap
 // (a real embedding provider can be swapped in later).
 
+import { freshApprovedCanon, retrievalSources } from "./source-lifecycle";
 import type { CanonCandidate, Project, SourceSpan } from "./types";
 import { cosine, EMBEDDING_MODEL, embedOne, embedTexts, hasEmbeddings } from "./embeddings";
 import { loadVectors, saveVectors, type VecStore } from "./store";
@@ -43,9 +44,10 @@ export type SpanHit = { span: SourceSpan; score: number; sourceLabel: string };
 
 export function retrieveSpans(project: Project, query: string, k = 6): SpanHit[] {
   const queryTokens = new Set(tokenize(query));
-  const labelById = new Map(project.sources.map((s) => [s.id, s.label]));
+  const sources = retrievalSources(project);
+  const labelById = new Map(sources.map((s) => [s.id, s.label]));
   const hits: SpanHit[] = [];
-  for (const source of project.sources) {
+  for (const source of sources) {
     for (const span of source.spans) {
       const s = score(queryTokens, span.text);
       if (s > 0) hits.push({ span, score: s, sourceLabel: labelById.get(source.id) || source.label });
@@ -58,8 +60,7 @@ export type CanonHit = { canon: CanonCandidate; score: number };
 
 export function retrieveCanon(project: Project, query: string, k = 6): CanonHit[] {
   const queryTokens = new Set(tokenize(query));
-  return project.candidates
-    .filter((c) => c.status === "approved")
+  return freshApprovedCanon(project)
     .map((canon) => ({
       canon,
       score: score(queryTokens, `${canon.title} ${canon.statement} ${canon.detail ?? ""} ${canon.tags.join(" ")}`),
@@ -84,14 +85,13 @@ async function ensureVectors(project: Project): Promise<VecStore | null> {
   store.model = EMBEDDING_MODEL;
 
   const need: { id: string; text: string; hash: string }[] = [];
-  for (const s of project.sources) {
+  for (const s of retrievalSources(project)) {
     for (const sp of s.spans) {
       const cur = store.items[sp.id];
       if (!cur || cur.hash !== sp.hash) need.push({ id: sp.id, text: sp.text, hash: sp.hash });
     }
   }
-  for (const c of project.candidates) {
-    if (c.status !== "approved") continue;
+  for (const c of freshApprovedCanon(project)) {
     const h = canonEmbedHash(c);
     const cur = store.items[c.id];
     if (!cur || cur.hash !== h) need.push({ id: c.id, text: canonEmbedText(c), hash: h });
@@ -135,10 +135,10 @@ export async function retrieveHybrid(
   const maxLexSpan = Math.max(1e-6, ...lexSpans.map((h) => h.score));
   const lexCanonScore = new Map(lexCanon.map((h) => [h.canon.id, h.score]));
   const maxLexCanon = Math.max(1e-6, ...lexCanon.map((h) => h.score));
-  const labelById = new Map(project.sources.map((s) => [s.id, s.label]));
+  const labelById = new Map(retrievalSources(project).map((s) => [s.id, s.label]));
 
   const spanScored: SpanHit[] = [];
-  for (const s of project.sources) {
+  for (const s of retrievalSources(project)) {
     for (const sp of s.spans) {
       const cached = store.items[sp.id];
       if (!cached) continue;
@@ -151,8 +151,7 @@ export async function retrieveHybrid(
   spanScored.sort((a, b) => b.score - a.score);
 
   const canonScored: CanonHit[] = [];
-  for (const c of project.candidates) {
-    if (c.status !== "approved") continue;
+  for (const c of freshApprovedCanon(project)) {
     const cached = store.items[c.id];
     if (!cached) continue;
     const cos = Math.max(0, cosine(qvec, cached.vec));

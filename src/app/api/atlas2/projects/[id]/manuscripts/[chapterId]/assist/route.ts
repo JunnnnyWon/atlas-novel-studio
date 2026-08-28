@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { runManuscriptAssist } from "@/lib/atlas2/ai";
+import { filterPreservedAlternatives } from "@/lib/atlas2/assist-apply";
+import { createAssistSnapshot, publicAssistSnapshot } from "@/lib/atlas2/assist-store";
 import { findChapter } from "@/lib/atlas2/manuscript";
 import { getProject } from "@/lib/atlas2/store";
-import type { ManuscriptAssistAction } from "@/lib/atlas2/types";
+import type { ManuscriptAssistAction, ManuscriptAssistResult } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,12 +50,37 @@ export async function POST(
     return NextResponse.json({ error: "도움을 받을 문장을 선택하세요." }, { status: 400 });
   }
   if (end - start > 4_000) return NextResponse.json({ error: "선택 영역은 4,000자까지 요청할 수 있습니다." }, { status: 413 });
-  const result = await runManuscriptAssist({
-    project,
+  const selectedText = chapter.content.slice(start, end);
+  let result: ManuscriptAssistResult;
+  if (process.env.ATLAS2_E2E_STUB === "1") {
+    result = {
+      action: body.action,
+      diagnosis: "테스트용 편집 의견입니다.",
+      alternatives: [`${selectedText} (다듬음)`],
+      canonEvidence: [],
+      provider: "local",
+      available: true,
+    };
+  } else {
+    result = await runManuscriptAssist({
+      project,
+      action: body.action,
+      selectedText,
+      before: chapter.content.slice(Math.max(0, start - 2_000), start),
+      after: chapter.content.slice(end, end + 2_000),
+    });
+  }
+  result.alternatives = filterPreservedAlternatives(selectedText, result.alternatives);
+  const stored = await createAssistSnapshot({
+    projectId: id,
+    chapterId,
+    chapterVersion: chapter.version,
+    selectionStart: start,
+    selectionEnd: end,
+    selectedText,
     action: body.action,
-    selectedText: chapter.content.slice(start, end),
-    before: chapter.content.slice(Math.max(0, start - 2_000), start),
-    after: chapter.content.slice(end, end + 2_000),
+    alternatives: result.alternatives,
   });
+  result.snapshot = publicAssistSnapshot(stored);
   return NextResponse.json({ result });
 }

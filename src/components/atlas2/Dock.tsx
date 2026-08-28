@@ -9,11 +9,12 @@ import { client } from "./client";
 import { useEffect, useMemo, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
-import type { CanonKind, ContextAnswer, DraftReview } from "@/lib/atlas2/types";
+import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
+import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
+import type { CanonKind, ContextAnswer, ContextCitation, DraftReview, ReviewJob } from "@/lib/atlas2/types";
 import { CANON_KIND_LABEL, REVIEW_CATEGORY_LABEL } from "@/lib/atlas2/types";
 import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
-import { CANDIDATE_ACTION } from "@/lib/atlas2/studio-copy";
 
 export const DOCK_TABS: { key: DockPanel; label: string }[] = [
   { key: "canon", label: "설정" },
@@ -61,6 +62,7 @@ export function Dock({
   readOnly,
   draft,
   onOpenSources,
+  onJumpToCitation,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -72,13 +74,14 @@ export function Dock({
   readOnly: boolean;
   draft: LiveDraft | null;
   onOpenSources: () => void;
+  onJumpToCitation?: (citation: ContextCitation) => void;
 }) {
   return (
     <section className="studio-dock-sheet" aria-label="곁창">
       <div className="dock-body">
         {panel === "canon" && <BiblePanel project={project} onOpenSources={onOpenSources} />}
-        {panel === "ask" && <AskPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} />}
-        {panel === "review" && <ReviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} draft={draft} readOnly={readOnly} />}
+        {panel === "ask" && <AskPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onJumpToCitation={onJumpToCitation} />}
+        {panel === "review" && <ReviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} draft={draft} readOnly={readOnly} onJumpToCitation={onJumpToCitation} />}
         {panel === "overview" && <OverviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} />}
       </div>
     </section>
@@ -134,13 +137,14 @@ function BiblePanel({ project, onOpenSources }: { project: Project; onOpenSource
   );
 }
 
-function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
+function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpToCitation }: {
   project: Project;
   setProject: (project: Project) => void;
   busy: string | null;
   setBusy: (value: string | null) => void;
   flash: (message: string, error?: boolean) => void;
   readOnly: boolean;
+  onJumpToCitation?: (citation: ContextCitation) => void;
 }) {
   const [q, setQ] = useState("");
   const spanIndex = useMemo(() => buildSpanIndex(withAskRetrievalSources(project).sources), [project]);
@@ -182,7 +186,7 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
             ))}
           </div>
           <div className="starter starter-flat">
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()} placeholder="예: 이 설정이 처음 나온 근거를 보여줘" aria-label="질문" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => shouldSubmitOnEnter(e) && void ask()} placeholder="예: 이 설정이 처음 나온 근거를 보여줘" aria-label="질문" />
             <button className="btn btn-primary" onClick={() => void ask()} disabled={!!busy || q.trim().length < 2}>{busy ? <span className="spinner" /> : "물어보기"}</button>
           </div>
         </div>
@@ -190,28 +194,36 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
       {project.answers.length === 0 ? (
         <div className="empty-note">위 예시를 누르거나 작품에서 확인하고 싶은 내용을 직접 물어보세요.</div>
       ) : (
-        project.answers.map((a) => <AnswerCard key={a.id} a={a} spanIndex={spanIndex} />)
+        project.answers.map((a) => <AnswerCard key={a.id} a={a} spanIndex={spanIndex} onJumpToCitation={onJumpToCitation} />)
       )}
     </div>
   );
 }
 
-function AnswerCard({ a, spanIndex }: { a: ContextAnswer; spanIndex: ReturnType<typeof buildSpanIndex> }) {
+function AnswerCard({ a, spanIndex, onJumpToCitation }: {
+  a: ContextAnswer;
+  spanIndex: ReturnType<typeof buildSpanIndex>;
+  onJumpToCitation?: (citation: ContextCitation) => void;
+}) {
   return (
     <div className="panel panel-v2">
       <div className="panel-title panel-title-v2">
         <h2 className="answer-title">{a.question}</h2>
         <ProviderTag fallback={a.fallback} />
       </div>
+      <div className="answer-flags">
+        <span className={`badge ${a.grounded === false ? "badge-warn" : ""}`}>{a.grounded === false ? "근거 없음" : "근거 있음"}</span>
+        {a.stale && <span className="badge">이전 근거</span>}
+      </div>
       <div className="answer">{a.answer}</div>
       {a.uncertainty && <div className="uncertain">참고 · {a.uncertainty}</div>}
       {a.citations.length > 0 && (
         <div className="cite-list">
           {a.citations.map((c, i) => (
-            <div className="cite" key={i}>
+            <button type="button" className="cite cite-jump" key={i} onClick={() => onJumpToCitation?.(c)}>
               <Coord>{c.kind === "canon" ? "설정" : c.id === "overview" ? "개요" : sourceRef(spanIndex, c.id)}</Coord>
               <span className="txt">{c.text}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -219,7 +231,7 @@ function AnswerCard({ a, spanIndex }: { a: ContextAnswer; spanIndex: ReturnType<
   );
 }
 
-function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnly }: {
+function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnly, onJumpToCitation }: {
   project: Project;
   setProject: (project: Project) => void;
   busy: string | null;
@@ -227,10 +239,13 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
   flash: (message: string, error?: boolean) => void;
   draft: LiveDraft | null;
   readOnly: boolean;
+  onJumpToCitation?: (citation: ContextCitation) => void;
 }) {
   const [label, setLabel] = useState(draft?.title || "");
   const [text, setText] = useState(draft?.content || "");
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [job, setJob] = useState<ReviewJob | null>(null);
+  const [coverageMeta, setCoverageMeta] = useState({ approved: 0, revalidation: 0 });
 
   useEffect(() => {
     if (!pasteOpen && draft) {
@@ -243,9 +258,22 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
     if (text.trim().length < 10) return;
     setBusy("초안 점검 중");
     try {
-      const { review } = await client.review(project.id, label.trim() || draft?.title || "초안", text.trim());
-      setProject({ ...project, reviews: [review, ...project.reviews] });
-      flash(review.fallback ? `점검 결과 ${review.issues.length}건` : `AI 점검 결과 ${review.issues.length}건`);
+      const response = await client.startReviewJob(project.id, {
+        chapterId: draft?.chapterId,
+        draftLabel: label.trim() || draft?.title || "초안",
+        draft: text.trim(),
+      });
+      setJob(response.job);
+      setCoverageMeta({ approved: response.approvedCanonCount, revalidation: response.revalidationExcludedCount });
+      if (response.job.review) {
+        setProject({ ...project, reviews: [response.job.review, ...project.reviews] });
+      }
+      const coverage = response.job.coverage;
+      if (response.job.status === "completed") {
+        flash(`점검 ${coverage.reviewedCharacters.toLocaleString("ko-KR")} / ${coverage.totalCharacters.toLocaleString("ko-KR")}자`);
+      } else {
+        flash(`점검이 일부만 끝났습니다. ${coverage.reviewedCharacters.toLocaleString("ko-KR")} / ${coverage.totalCharacters.toLocaleString("ko-KR")}자`, true);
+      }
     } catch (e) {
       flash((e as Error).message, true);
     } finally {
@@ -276,18 +304,36 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
           )}
         </div>
       )}
-      {project.reviews.map((r) => <ReviewCard key={r.id} r={r} />)}
+      {job && (
+        <div className="panel panel-v2 review-coverage" data-testid="review-coverage">
+          <p>
+            {job.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {job.coverage.totalCharacters.toLocaleString("ko-KR")}자
+            {job.status === "completed" ? "" : " · 일부 구간 실패"}
+          </p>
+          <p>사용 승인 설정 {coverageMeta.approved} · 재확인 제외 {coverageMeta.revalidation}</p>
+          {job.coverage.failedRanges.length > 0 && (
+            <p className="uncertain">실패한 구간 {job.coverage.failedRanges.length}곳</p>
+          )}
+        </div>
+      )}
+      {project.reviews.map((r) => <ReviewCard key={r.id} r={r} onJump={onJumpToCitation} />)}
     </div>
   );
 }
 
-function ReviewCard({ r }: { r: DraftReview }) {
+function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: ContextCitation) => void }) {
   return (
     <div className="panel panel-v2">
       <div className="panel-title panel-title-v2">
         <h2>{r.draftLabel} · 점검 결과</h2>
         <ProviderTag fallback={r.fallback} />
       </div>
+      {r.coverage && (
+        <p className="dock-note">
+          {r.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {r.coverage.totalCharacters.toLocaleString("ko-KR")}자
+          {r.coverage.reviewedCharacters !== r.coverage.totalCharacters ? " · 전체 회차 점검은 끝나지 않았습니다" : ""}
+        </p>
+      )}
       <p className="cand-statement">{r.summary}</p>
       {r.issues.map((i) => (
         <div className="cand" key={i.id}>
@@ -297,7 +343,11 @@ function ReviewCard({ r }: { r: DraftReview }) {
             <span className="cand-title">{i.title}</span>
           </div>
           <div className="cand-statement">{i.detail}</div>
-          {i.excerpt && <div className="prose prose-compact">{i.excerpt}</div>}
+          {i.excerpt && (
+            <button type="button" className="prose prose-compact cite-jump" onClick={() => onJump?.({ ref: i.excerpt as string, kind: "source", id: r.chapterId || "", text: i.excerpt as string })}>
+              {i.excerpt}
+            </button>
+          )}
           {i.suggestion && <div className="s suggestion-text">→ {i.suggestion}</div>}
         </div>
       ))}
@@ -509,22 +559,88 @@ export function ExportDialog({ project, flash, onClose }: {
   flash: (message: string, error?: boolean) => void;
   onClose: () => void;
 }) {
-  const approved = project.candidates.filter((c) => c.status === "approved").length;
+  const chapters = visibleChapters(project);
+  const unverified = project.candidates.filter((c) => c.status === "needs_revalidation" || c.status === "pending").length;
+  const [step, setStep] = useState(0);
+  const [purpose, setPurpose] = useState<"submit" | "backup">("submit");
+  const [selected, setSelected] = useState<string[]>(chapters.map((chapter) => chapter.id));
+  const [includeUnverified, setIncludeUnverified] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : current.concat(id));
+  const download = async (format: "docx" | "md" | "json") => {
+    setBusy(true);
+    try {
+      await client.createExport(project.id, {
+        format,
+        manuscripts: true,
+        chapterIds: selected,
+        includeUnverifiedCanon: includeUnverified,
+        jsonBackup: format === "json" || purpose === "backup",
+      });
+      flash("내려받기를 시작했습니다.");
+    } catch (error) {
+      const err = error as Error & { status?: number; unverifiedCount?: number };
+      if (err.status === 409) {
+        flash("확인이 끝나지 않은 설정이 있습니다. 포함 여부를 선택한 뒤 다시 내려받으세요.", true);
+        setStep(2);
+      } else {
+        flash(err.message, true);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const steps = ["목적", "회차", "항목", "미리보기", "다운로드"];
   return (
-    <div className="studio-dialog" role="dialog" aria-labelledby="export-title">
+    <div className="studio-dialog" role="dialog" aria-labelledby="export-title" data-testid="export-wizard">
       <div className="studio-dialog-card">
         <div className="content-toolbar">
-          <h2 id="export-title">제출 자료</h2>
+          <h2 id="export-title">내보내기</h2>
           <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
         </div>
-        <Head title="제출 자료" desc="투고·공모전용 자료를 만듭니다." />
-        <div className="panel panel-v2">
-          <span className="conf">{CANDIDATE_ACTION.approve} 설정 {approved}개 기준</span>
-          <div className="btn-row section-gap-top">
-            <button className="btn btn-primary" onClick={() => client.downloadExport(project.id, "docx").catch((error) => flash(error.message, true))}>워드(.docx) 내려받기</button>
-            <button className="btn" onClick={() => client.downloadExport(project.id, "md").catch((error) => flash(error.message, true))}>마크다운(.md) 내려받기</button>
+        <p className="dock-note">{steps[step]} · {step + 1}/{steps.length}</p>
+        {step === 0 && (
+          <div className="panel panel-v2">
+            <button className={`btn ${purpose === "submit" ? "btn-primary" : ""}`} onClick={() => setPurpose("submit")}>투고·제출</button>
+            <button className={`btn ${purpose === "backup" ? "btn-primary" : ""}`} onClick={() => setPurpose("backup")}>백업</button>
           </div>
-          {approved === 0 && <p className="uncertain section-gap-top">아직 확인한 설정이 없어서 자료가 뼈대만 담깁니다.</p>}
+        )}
+        {step === 1 && (
+          <div className="panel panel-v2">
+            {chapters.map((chapter) => (
+              <label key={chapter.id} className="export-chapter">
+                <input type="checkbox" checked={selected.includes(chapter.id)} onChange={() => toggle(chapter.id)} />
+                {chapter.title}
+              </label>
+            ))}
+          </div>
+        )}
+        {step === 2 && (
+          <div className="panel panel-v2">
+            <p>선택한 회차 원문을 포함합니다.</p>
+            {unverified > 0 && (
+              <label className="export-chapter">
+                <input type="checkbox" checked={includeUnverified} onChange={(event) => setIncludeUnverified(event.target.checked)} />
+                미검증 설정 {unverified}건 포함
+              </label>
+            )}
+          </div>
+        )}
+        {step === 3 && (
+          <div className="panel panel-v2">
+            <p>{selected.length}개 회차 · {purpose === "backup" ? "JSON 백업" : "제출 패키지"}</p>
+            <ul>{chapters.filter((chapter) => selected.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {chapter.content.length.toLocaleString("ko-KR")}자</li>)}</ul>
+          </div>
+        )}
+        {step === 4 && (
+          <div className="btn-row">
+            <button className="btn btn-primary" disabled={busy || selected.length === 0} onClick={() => void download(purpose === "backup" ? "json" : "docx")}>워드/JSON 내려받기</button>
+            {purpose === "submit" && <button className="btn" disabled={busy} onClick={() => void download("md")}>마크다운</button>}
+          </div>
+        )}
+        <div className="btn-row">
+          {step > 0 && <button className="btn" onClick={() => setStep((value) => value - 1)}>이전</button>}
+          {step < 4 && <button className="btn btn-primary" onClick={() => setStep((value) => value + 1)}>다음</button>}
         </div>
       </div>
     </div>

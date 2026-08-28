@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import { runContext } from "@/lib/atlas2/ai";
+import { answerSourceSnapshot, freshApprovedCanon } from "@/lib/atlas2/source-lifecycle";
 import type { ContextAnswer } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 
@@ -31,8 +32,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     createdAt: Date.now(),
     question,
     answer: run.answer,
+    grounded: run.grounded,
     citations: run.citations,
     uncertainty: run.uncertainty,
+    sourceSnapshot: answerSourceSnapshot(project),
+    canonSnapshotIds: freshApprovedCanon(project).map((candidate) => candidate.id),
+    stale: false,
     provider: run.provider,
     fallback: run.fallback,
     retrievalMode: run.retrievalMode,

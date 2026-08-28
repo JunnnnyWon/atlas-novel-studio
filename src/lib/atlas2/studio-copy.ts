@@ -4,6 +4,8 @@ export const CANDIDATE_STATUS_LABEL: Record<CandidateStatus, string> = {
   pending: "확인 대기",
   approved: "확인됨",
   rejected: "아님",
+  needs_revalidation: "재확인 필요",
+  retired: "폐기됨",
   superseded: "대체됨",
 };
 
@@ -21,6 +23,10 @@ export function candidateStatusLabel(status: CandidateStatus): string {
 
 export function pendingCanonCount(candidates: Array<{ status: string }>): number {
   return candidates.filter((candidate) => candidate.status === "pending").length;
+}
+
+export function revalidationCanonCount(candidates: Array<{ status: string }>): number {
+  return candidates.filter((candidate) => candidate.status === "needs_revalidation").length;
 }
 
 export const DEFAULT_CHAPTER_TITLE = "1화";
