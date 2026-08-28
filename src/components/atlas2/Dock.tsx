@@ -145,6 +145,16 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
 }) {
   const [q, setQ] = useState("");
   const spanIndex = useMemo(() => buildSpanIndex(withAskRetrievalSources(project).sources), [project]);
+  const askExamples = useMemo(() => {
+    const lead = project.characters.find((character) => character.name.trim())?.name.trim();
+    const canonTitle = approvedCanonFacts(project.candidates).find((candidate) => candidate.title.trim())?.title.trim();
+    return [
+      lead ? `${lead}가 지금까지 알고 있는 사실은?` : "주인공이 지금까지 알고 있는 사실은?",
+      "주요 인물들의 관계가 어떻게 변했어?",
+      canonTitle ? `${canonTitle} 설정이 처음 나온 근거를 보여줘.` : "이 설정이 처음 나온 회차와 근거를 보여줘.",
+      "아직 회수되지 않은 복선 후보가 있어?",
+    ];
+  }, [project.candidates, project.characters]);
   const ask = async () => {
     if (q.trim().length < 2) return;
     setBusy("근거 찾는 중");
@@ -164,15 +174,22 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly }: {
       {readOnly ? (
         <p className="dock-note">보기 권한에서는 질문할 수 없습니다. 기존 답변만 볼 수 있습니다.</p>
       ) : (
-        <div className="panel panel-v2">
+        <div className="panel panel-v2 section-stack">
+          <p className="dock-note"><b>새 설정을 만드는 기능이 아닙니다.</b> 저장한 개요·원고·확인한 설정에서 답과 출처를 찾아줍니다. 인물의 지식, 관계 변화, 설정의 첫 등장, 복선 근거처럼 확인하고 싶은 내용을 질문하세요.</p>
+          <div className="stage-stack" aria-label="질문 예시">
+            <span className="eyebrow">이렇게 물어보세요</span>
+            {askExamples.map((example) => (
+              <button key={example} type="button" className="text-command" onClick={() => setQ(example)} disabled={!!busy}>{example}</button>
+            ))}
+          </div>
           <div className="starter starter-flat">
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()} placeholder="작품에 대해 물어보세요" aria-label="질문" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()} placeholder="예: 이 설정이 처음 나온 근거를 보여줘" aria-label="질문" />
             <button className="btn btn-primary" onClick={() => void ask()} disabled={!!busy || q.trim().length < 2}>{busy ? <span className="spinner" /> : "물어보기"}</button>
           </div>
         </div>
       )}
       {project.answers.length === 0 ? (
-        <div className="empty-note">아직 질문이 없습니다.</div>
+        <div className="empty-note">위 예시를 누르거나 작품에서 확인하고 싶은 내용을 직접 물어보세요.</div>
       ) : (
         project.answers.map((a) => <AnswerCard key={a.id} a={a} spanIndex={spanIndex} />)
       )}
@@ -239,11 +256,12 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
 
   return (
     <div className="dock-panel">
-      <Head title="점검" desc="지금 회차를 설정과 대조해 앞뒤를 봅니다." />
+      <Head title="점검" desc="설정·연속성 문제를 찾습니다. 문장 수정은 원고 선택 메뉴에서 고릅니다." />
       {readOnly ? (
         <p className="dock-note">보기 권한에서는 점검을 실행할 수 없습니다. 기존 결과만 볼 수 있습니다.</p>
       ) : (
         <div className="panel panel-v2">
+          <p className="dock-note">점검 결과가 0건이면 설정과 앞뒤가 명백하게 충돌하지 않았다는 뜻입니다. 윤문, 대사 다듬기, 몰입감 살리기는 원고에서 원하는 문장이나 문단을 선택해 실행하세요.</p>
           <p className="dock-note">{draft?.title ? `${draft.title} 원고를 점검합니다.` : "점검할 회차가 없습니다."}</p>
           <button className="btn btn-primary" onClick={() => void run()} disabled={!!busy || text.trim().length < 10}>
             {busy ? <span className="spinner" /> : "이 회차 점검하기"}
@@ -306,6 +324,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly }: 
   const [toneTags, setToneTags] = useState(initial.toneTags.join(", "));
   const [characters, setCharacters] = useState(initial.characters);
   const [episodeSeeds, setEpisodeSeeds] = useState(initial.episodeSeeds);
+  const titleCandidates = project.overviewSuggestion?.titleCandidates || [];
   const staleSuggestion = Boolean(project.overviewSuggestion?.sourceChapters.some((source) => {
     const chapter = project.manuscripts.find((candidate) => candidate.id === source.chapterId);
     return !chapter || chapter.version !== source.version;
@@ -370,6 +389,26 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly }: 
         </div>
       )}
       {staleSuggestion && <div className="inline-warning">이 제안 이후 원고가 수정되었습니다.</div>}
+      {titleCandidates.length > 1 && (
+        <section className="panel section-stack panel-v2" aria-label="웹소설 제목 후보">
+          <div className="panel-title panel-title-v2"><h2>웹소설 제목 후보</h2><span className="conf">{titleCandidates.length}개</span></div>
+          <p className="dock-note">장르, 주인공 역할, 도입부의 갈등과 관계 훅을 서로 다른 각도로 잡은 후보입니다. 마음에 드는 제목을 누르면 아래 제목 칸에 반영됩니다.</p>
+          <div className="stage-stack">
+            {titleCandidates.map((candidate) => (
+              <button
+                key={candidate}
+                type="button"
+                className="text-command"
+                aria-pressed={title === candidate}
+                onClick={() => setTitle(candidate)}
+                disabled={readOnly}
+              >
+                {title === candidate ? "선택됨 · " : ""}{candidate}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <section className="panel section-stack panel-v2">
         <div className="field-group"><label className="label">작품 제목</label><input className="field" value={title} onChange={(event) => setTitle(event.target.value)} disabled={readOnly} /></div>
         <div className="field-group"><label className="label">장르</label><input className="field" value={genre} onChange={(event) => setGenre(event.target.value)} disabled={readOnly} /></div>

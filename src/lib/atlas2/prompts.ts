@@ -12,6 +12,12 @@ const SYSTEM_BASE =
   "작가가 준 자료와 승인된 canon만 근거로 삼고, 근거가 없으면 지어내지 않습니다. " +
   "출력은 항상 지정된 JSON 스키마만, 코드펜스 없이 순수 JSON으로 반환합니다.";
 
+const WEBNOVEL_TITLE_GUIDE =
+  "제목은 웹소설 독자가 장르, 주인공의 역할, 도입부의 위기나 관계 훅을 한눈에 느끼게 해야 합니다. " +
+  "단순히 '인물 이름의 직업'이나 맥락 없는 'A의 B'로 끝내지 말고, 원고에 확인되는 갈등·상황·욕망 중 하나를 제목에 결합하세요. " +
+  "'[위기/세계]의 [직업/역할]', '[사건/관계]을 [행동]하시겠습니까?', '[강한 상대/상황]의 [역할]이 되었다'처럼 웹소설형 훅의 구조를 참고하되, 예시 문구를 그대로 복사하지 마세요. " +
+  "원고에 없는 스포일러, 미래 사건, 새 설정은 제목에도 추가하지 않습니다.";
+
 export const CANON_KINDS: CanonKind[] = [
   "character",
   "setting",
@@ -31,9 +37,9 @@ export function genesisMessages(topic: string) {
       content:
         `작가가 새 작품 주제를 한 줄로 입력했습니다: "${topic}"\n\n` +
         "이 주제에서 출발하는 초기 기획 뼈대를 만들어 주세요. 주제의 장르는 자유롭게 추론하되 " +
-        "표현은 장르 중립적으로 유지합니다. 다음 JSON만 반환하세요:\n" +
+        `표현은 장르 중립적으로 유지합니다. ${WEBNOVEL_TITLE_GUIDE} 다음 JSON만 반환하세요:\n` +
         `{
-  "title": "8~20자 제목",
+  "title": "장르·역할·핵심 갈등이 드러나는 8~28자 웹소설 제목",
   "genre": "추론한 장르 라벨(자유 문자열)",
   "logline": "한 문장 로그라인",
   "premise": "2~3문장 전제",
@@ -59,9 +65,12 @@ export function manuscriptOverviewMessages(project: Project) {
       content:
         `다음은 작가가 직접 쓴 원고입니다.\n\n${chapters}\n\n` +
         "원고에 실제로 드러난 사실만 사용해 작품 개요 초안을 제안하세요. 미래 전개나 자료에 없는 설정은 창작하지 마세요. " +
+        `${WEBNOVEL_TITLE_GUIDE} 제목 후보는 서로 같은 어구만 바꾼 변형이 아니라, 직업·관계·위기·선택을 각각 다른 각도에서 잡은 4개여야 합니다. ` +
+        "title에는 네 후보 중 가장 강한 하나를 넣고 titleCandidates에도 같은 제목을 포함하세요. " +
         "episodeSeeds는 제공된 각 회차를 한 항목씩 요약하고 원고에 없는 다음 회차를 만들지 않습니다. 다음 JSON만 반환하세요:\n" +
         `{
-  "title": "작품 제목 제안",
+  "title": "가장 적합한 웹소설 제목",
+  "titleCandidates": ["서로 다른 훅의 웹소설 제목 후보 4개"],
   "genre": "근거가 있는 장르 라벨",
   "logline": "원고에 근거한 한 문장 소개",
   "premise": "원고에서 확인되는 작품 전제 2~3문장",
@@ -84,25 +93,30 @@ export function extractMessages(sourceLabel: string, spans: { id: string; text: 
       content:
         `다음은 작가 자료 "${sourceLabel}"의 문장들입니다. 각 문장 앞 대괄호는 근거 좌표(span id)입니다.\n\n` +
         numbered +
-        "\n\n이 자료에서 작품 설정으로 확정할 만한 canon 후보를 뽑아 주세요. " +
+        "\n\n자료를 한 번은 인물·관계 중심으로, 한 번은 세계·장소·규칙·사건 중심으로 훑은 뒤 중요한 canon 후보를 뽑아 주세요. " +
+        "관계만 추출하고 멈추지 마세요. 문장에 근거가 있다면 다음 항목을 고르게 확인합니다: " +
+        "주요 인물의 이름·직업·신분·소속·능력·목표·결핍, 인물 사이의 명시적 관계, " +
+        "이름이 있는 장소·국가·조직·가문·직업 체계·마법/능력 규칙·제약·반복해서 중요한 물건, " +
+        "줄거리를 바꾸는 사건, 회수 가능한 복선, 누가 무엇을 알고 모르는지에 대한 지식 상태. " +
+        "시나리오 형식이라도 행동과 대사가 직접 뒷받침하는 최소 사실은 추출할 수 있습니다. 다만 단역, 배경 동작, 한 번 스치는 소품, 평범한 이동은 제외하세요. " +
         "인물/설정/사건/관계/복선/지식상태를 구분하고, 반드시 위 문장에서 실제로 확인되는 내용만 추출합니다. " +
-        "title은 고유명사(인물 이름, 장소 이름, 사건 이름)여야 합니다. " +
+        "title은 짧은 식별자여야 합니다. 인물·장소·조직·물건은 고유명사를, 관계는 '인물A ↔ 인물B', 사건은 널리 다시 찾을 수 있는 사건명을 사용하세요. " +
         "인물, 설정, 사건, 관계, 복선, 지식 상태, 인물 설정처럼 종류만 반복하는 제목은 금지합니다. " +
-        "statement는 한 문장 canon 서술입니다. " +
+        "statement는 근거 문장을 과장하지 않는 한 문장 canon 서술입니다. " +
         "각 후보에는 근거가 된 span id를 evidence에 넣으세요(자료에 없는 내용 금지).\n" +
         "다음 JSON만 반환하세요:\n" +
         `{
   "candidates": [{
     "kind": "character|setting|event|relationship|foreshadowing|knowledge",
-    "title": "고유명사(인물·장소·사건 이름)",
-    "statement": "한 문장 canon 서술",
+    "title": "짧은 식별자(인물·장소·조직·사건·관계)",
+    "statement": "근거에 충실한 한 문장 canon 서술",
     "detail": "선택: 부연",
     "tags": ["태그"],
     "confidence": 0.0,
     "evidence": ["근거 span id"]
   }]
 }\n` +
-        "최대 25개. 확신이 낮으면 confidence를 낮게. 근거 span이 없는 후보는 만들지 마세요.",
+        "최대 25개. 중요도와 재사용 가능성을 우선하고, 확신이 낮으면 confidence를 낮게. 근거 span이 없는 후보는 만들지 마세요.",
     },
   ];
 }
@@ -181,11 +195,33 @@ export function reviewMessages(project: Project, draftLabel: string, draft: stri
 // --- Selection-based manuscript assistance ---------------------------------
 
 const ASSIST_LABEL: Record<ManuscriptAssistAction, string> = {
-  polish: "문장을 자연스럽게 다듬기",
+  polish: "웹소설 윤문",
+  dialogue: "대사를 캐릭터답고 자연스럽게 다듬기",
+  immersion: "장면의 몰입감과 다음 문장으로 넘어가는 힘을 살리기",
+  "webnovel-flow": "모바일 웹소설 호흡과 문단을 정리하기",
   clarify: "의미를 더 명확하게 만들기",
   "preserve-tone": "현재 문체와 리듬을 유지하며 다듬기",
   diagnose: "중복과 어색한 표현을 진단하기",
   "canon-check": "승인 설정과 충돌하는지 확인하기",
+};
+
+const ASSIST_RULE: Record<ManuscriptAssistAction, string> = {
+  polish:
+    "어색하거나 지나치게 긴 문장, 같은 의미의 반복, 늘어지는 설명을 정리하세요. 문장을 과하게 문학적으로 꾸미지 말고 웹소설로 자연스럽게 읽히게 하세요.",
+  dialogue:
+    "선택 영역의 대사와 바로 붙은 지문만 다룹니다. 캐릭터의 기존 말투와 성격을 유지하고, 설명조 대사와 지문-대사 간 정보 반복을 줄이며, 감정이 강한 장면을 지나치게 정제하지 마세요.",
+  immersion:
+    "사건을 바꾸지 않는 범위에서 긴장감, 감정 흐름, 행동의 인과, 정보 공개 타이밍, 장면 속도와 다음 장면으로 넘어가는 힘을 높이세요. 선택 영역 안에서는 문장 순서나 문단 배치를 조정할 수 있습니다.",
+  "webnovel-flow":
+    "모바일 화면에서 읽는 흐름을 기준으로 긴 문단을 나누고, 중요한 대사와 행동이 묻히지 않게 하며, 한 문단에 몰린 정보와 불필요한 수식어를 줄이세요.",
+  clarify:
+    "모호한 주어, 인과, 시간 순서와 장면 정보를 원문에 있는 범위에서 명확하게 하세요.",
+  "preserve-tone":
+    "작가 고유의 어휘, 문장 길이, 서술 시점, 대사 호흡을 최대한 보존하고 꼭 필요한 부분만 최소한으로 손보세요.",
+  diagnose:
+    "대안을 억지로 만들지 말고 중복, 어색한 표현, 시점 흔들림, 과도하거나 부족한 설명을 짧고 구체적으로 진단하세요.",
+  "canon-check":
+    "선택 문장이 승인 설정의 사건, 관계, 지식 상태와 충돌하는지만 확인하세요. 충돌이 없으면 없다고 명확히 답하세요.",
 };
 
 export function manuscriptAssistMessages(input: {
@@ -200,21 +236,23 @@ export function manuscriptAssistMessages(input: {
   const alternativesRule =
     input.action === "diagnose" || input.action === "canon-check"
       ? "대안이 실제로 도움이 될 때만 alternatives에 넣고, 필요 없으면 빈 배열로 두세요."
-      : "작가가 고를 수 있도록 의미를 바꾸지 않는 대안 2~3개를 alternatives에 넣으세요.";
+      : "작가가 고를 수 있도록 의미를 바꾸지 않는 대안 2~3개를 alternatives에 넣으세요. 문단 작업은 문자열 안의 줄바꿈으로 표현할 수 있습니다.";
   return [
     {
       role: "system" as const,
       content:
         SYSTEM_BASE +
-        " 당신은 대필자가 아니라 작가의 문장을 존중하는 편집자입니다. 선택되지 않은 문장을 다시 쓰거나 다음 내용을 창작하지 마세요.",
+        " 당신은 대필자가 아니라 웹소설 전문 편집자입니다. 선택되지 않은 문장을 다시 쓰거나 다음 내용을 창작하지 마세요. " +
+        "원작의 세계관, 설정, 사건, 인물 관계, 캐릭터 성격과 말투, 작가의 분위기를 보존하고 원문에 없는 복선·떡밥·정보를 추가하지 마세요.",
     },
     {
       role: "user" as const,
       content:
-        `작업: ${ASSIST_LABEL[input.action]}\n\n` +
+        `작업: ${ASSIST_LABEL[input.action]}\n작업 기준: ${ASSIST_RULE[input.action]}\n\n` +
         `[앞 문맥]\n${input.before}\n\n[선택 문장]\n${input.selectedText}\n\n[뒤 문맥]\n${input.after}\n\n` +
         `[승인 설정]\n${canonBlock}\n\n` +
-        `${alternativesRule} 원문의 의미, 고유명사, 시점과 말투를 임의로 바꾸지 마세요. ` +
+        `${alternativesRule} 원문의 의미, 고유명사, 사건, 관계, 시점과 말투를 임의로 바꾸지 마세요. ` +
+        "재미·몰입감·가독성·장면 전달력을 우선하되 필요 이상의 감성적·문학적 표현은 추가하지 마세요. " +
         "canonEvidence에는 판단에 실제 사용한 승인 설정 id만 넣으세요. 다음 JSON만 반환하세요:\n" +
         `{"diagnosis":"짧고 구체적인 편집 의견","alternatives":["대안"],"canonEvidence":["canon id"]}`,
     },

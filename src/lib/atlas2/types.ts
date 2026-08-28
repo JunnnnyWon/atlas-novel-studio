@@ -125,7 +125,15 @@ export type CharacterSeed = { name: string; role: string; note: string };
 export type ProjectCreationMode = "idea" | "manuscript";
 export type OverviewStatus = "empty" | "generating" | "suggested" | "ready" | "failed";
 export type ManuscriptRevisionReason = "analysis" | "before-ai-apply" | "after-ai-apply" | "manual";
-export type ManuscriptAssistAction = "polish" | "clarify" | "preserve-tone" | "diagnose" | "canon-check";
+export type ManuscriptAssistAction =
+  | "polish"
+  | "dialogue"
+  | "immersion"
+  | "webnovel-flow"
+  | "clarify"
+  | "preserve-tone"
+  | "diagnose"
+  | "canon-check";
 
 export type ManuscriptRichContent = Record<string, unknown>;
 
@@ -186,6 +194,7 @@ export type Project = {
 
 export type OverviewSuggestion = {
   title: string;
+  titleCandidates?: string[];
   genre: string;
   logline: string;
   premise: string;

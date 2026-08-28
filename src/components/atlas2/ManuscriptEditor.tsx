@@ -33,12 +33,13 @@ import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice, ProviderTag } from "./studio-shared";
 
-const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string }[] = [
-  { key: "polish", label: "문장 다듬기" },
-  { key: "clarify", label: "더 명확하게" },
-  { key: "preserve-tone", label: "현재 문체 유지" },
-  { key: "diagnose", label: "중복·어색함 진단" },
-  { key: "canon-check", label: "설정 충돌 확인" },
+const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string; hint: string }[] = [
+  { key: "polish", label: "윤문", hint: "어색함과 반복을 정리하되 문체와 의미를 보존합니다." },
+  { key: "dialogue", label: "대사 다듬기", hint: "캐릭터 말투를 살리고 설명조·중복 대사를 줄입니다." },
+  { key: "immersion", label: "몰입감 살리기", hint: "긴장감, 감정 흐름, 정보 타이밍과 장면 속도를 다듬습니다." },
+  { key: "webnovel-flow", label: "웹소설 호흡", hint: "모바일 가독성에 맞게 문단과 핵심 대사·행동을 정리합니다." },
+  { key: "preserve-tone", label: "문체 유지", hint: "작가 고유의 어휘와 리듬을 최대한 그대로 둡니다." },
+  { key: "canon-check", label: "설정 충돌", hint: "선택 문장이 승인된 설정과 어긋나는지만 확인합니다." },
 ];
 
 const BLOCK_SEPARATOR = "\n";
@@ -779,7 +780,7 @@ export function ManuscriptEditor({
     <section className="writing-surface" ref={writingSurfaceRef}>
       {showTip && (
         <div className="studio-empty-tip" role="status">
-          <p>원고를 쓴 뒤 <b>현재 버전 분석</b>을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. <b>맞아요</b> / <b>아니에요</b>로 확인하세요.</p>
+          <p>원고를 쓴 뒤 <b>현재 버전 분석</b>을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. 문장을 선택하면 <b>윤문</b>, <b>대사 다듬기</b>, <b>몰입감 살리기</b>도 직접 고를 수 있습니다.</p>
           <button className="btn btn-sm" onClick={onDismissTip}>닫기</button>
         </div>
       )}
@@ -822,10 +823,17 @@ export function ManuscriptEditor({
               width: selectionToolbar.width,
             } : undefined}
           >
-            <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨` : "도움을 받을 문장을 선택하세요"}</span>
+            <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨 · 원하는 편집 방식을 고르세요` : "문장이나 문단을 선택한 뒤 윤문·대사·몰입 중 원하는 작업을 고르세요"}</span>
             <div className="btn-row">
               {ASSIST_ACTIONS.map((action) => (
-                <button key={action.key} className="btn btn-sm" onClick={() => void requestAssist(action.key)} disabled={!selection || !!assistBusy}>
+                <button
+                  key={action.key}
+                  className="btn btn-sm"
+                  title={action.hint}
+                  aria-label={`${action.label}: ${action.hint}`}
+                  onClick={() => void requestAssist(action.key)}
+                  disabled={!selection || !!assistBusy}
+                >
                   {assistBusy === action.key ? <span className="spinner" /> : action.label}
                 </button>
               ))}
@@ -833,7 +841,7 @@ export function ManuscriptEditor({
           </div>}
           {!readOnly && assist && (
             <div className="assist-panel panel-v2">
-              <div className="panel-title panel-title-v2"><h2>편집 의견</h2><ProviderTag fallback={assist.provider === "local"} /></div>
+              <div className="panel-title panel-title-v2"><h2>{ASSIST_ACTIONS.find((action) => action.key === assist.action)?.label || "편집 의견"}</h2><ProviderTag fallback={assist.provider === "local"} /></div>
               <p className={assist.available ? "cand-statement" : "uncertain"}>{assist.diagnosis}</p>
               {assist.canonEvidence.map((evidence) => <div className="cite" key={evidence.id}><span className="coord">설정</span><span className="txt">{evidence.statement}</span></div>)}
               {assist.alternatives.map((alternative, index) => (

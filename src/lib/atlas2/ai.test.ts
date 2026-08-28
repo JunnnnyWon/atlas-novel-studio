@@ -17,7 +17,7 @@ vi.mock("./retrieval", () => ({
   retrieveHybrid: (...args: unknown[]) => mocks.retrieveHybrid(...args),
 }));
 
-import { runContext, runExtract, runReview } from "./ai";
+import { runContext, runExtract, runManuscriptOverview, runReview } from "./ai";
 import { buildSource } from "./text";
 
 function fixture(text: string): { project: Project; source: Source } {
@@ -144,6 +144,53 @@ describe("runExtract", () => {
     expect(result).toMatchObject({ provider: "deepseek", fallback: false });
     expect(result.candidates).toHaveLength(1);
     expect(result.candidates[0]).toMatchObject({ kind: "relationship", title: "윤서와 민호" });
+  });
+
+  it("keeps a named setting directly supported by scenario prose even when the local classifier is conservative", async () => {
+    const { project, source } = fixture("엘로디는 지하 기록실에서 황실 문서를 번역했다.");
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        candidates: [{
+          kind: "setting",
+          title: "지하 기록실",
+          statement: "엘로디는 지하 기록실에서 황실 문서를 번역했다.",
+          evidence: [source.spans[0].id],
+          confidence: 0.82,
+        }],
+      }),
+      model: "deepseek-v4-flash",
+      latencyMs: 1,
+    });
+
+    const result = await runExtract(project, source);
+
+    expect(result).toMatchObject({ provider: "deepseek", fallback: false });
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]).toMatchObject({ kind: "setting", title: "지하 기록실" });
+  });
+
+  it("still rejects a setting name that is not grounded in its cited sentence", async () => {
+    const { project, source } = fixture("엘로디는 복도를 달렸다.");
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        candidates: [{
+          kind: "setting",
+          title: "황실 기록실",
+          statement: "황실 기록실에는 금서가 보관되어 있다.",
+          evidence: [source.spans[0].id],
+        }],
+      }),
+      model: "deepseek-v4-flash",
+      latencyMs: 1,
+    });
+
+    await expect(runExtract(project, source)).resolves.toMatchObject({
+      provider: "deepseek",
+      fallback: false,
+      candidates: [],
+    });
   });
 
   it("falls back with a diagnostic reason only when every AI window fails", async () => {
@@ -287,6 +334,54 @@ describe("runExtract", () => {
     expect(result.candidates.map((c) => c.title)).toEqual(
       expect.arrayContaining(["도현", "루미나드 : 별빛 아카데미"]),
     );
+  });
+});
+
+describe("runManuscriptOverview", () => {
+  it("keeps varied webnovel title candidates and selects the primary title", async () => {
+    const { project } = fixture("제국의 몰락을 예견한 통역관은 황태자의 비밀 회담에 불려 갔다.");
+    project.manuscripts = [{
+      id: "chapter-1",
+      title: "1화",
+      order: 0,
+      content: "제국의 몰락을 예견한 통역관은 황태자의 비밀 회담에 불려 갔다.",
+      version: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    }];
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        title: "멸망을 읽는 황실 통역관",
+        titleCandidates: [
+          "멸망을 읽는 황실 통역관",
+          "황태자의 비밀을 통역하시겠습니까?",
+          "몰락할 제국의 통역관이 되었다",
+          "예언을 숨긴 통역관",
+        ],
+        genre: "로맨스 판타지",
+        logline: "제국의 몰락을 예견한 통역관이 황태자의 비밀 회담에 끌려든다.",
+        premise: "통역관은 자신이 읽은 멸망의 징조를 숨긴 채 황실의 비밀을 옮겨야 한다.",
+        toneTags: ["긴장", "황실", "비밀"],
+        characters: [{ name: "엘로디", role: "통역관", note: "멸망의 징조를 읽는다." }],
+        episodeSeeds: [{ no: 1, title: "비밀 회담", beat: "황태자의 회담에 불려 간다." }],
+      }),
+      model: "deepseek-v4-pro",
+      latencyMs: 1,
+    });
+
+    const result = await runManuscriptOverview(project);
+
+    expect(result).toMatchObject({
+      ok: true,
+      suggestion: {
+        title: "멸망을 읽는 황실 통역관",
+        titleCandidates: expect.arrayContaining([
+          "황태자의 비밀을 통역하시겠습니까?",
+          "몰락할 제국의 통역관이 되었다",
+        ]),
+      },
+    });
   });
 });
 

@@ -8,7 +8,16 @@ import type { ManuscriptAssistAction } from "@/lib/atlas2/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ACTIONS: ManuscriptAssistAction[] = ["polish", "clarify", "preserve-tone", "diagnose", "canon-check"];
+const ACTIONS: ManuscriptAssistAction[] = [
+  "polish",
+  "dialogue",
+  "immersion",
+  "webnovel-flow",
+  "clarify",
+  "preserve-tone",
+  "diagnose",
+  "canon-check",
+];
 
 export async function POST(
   request: Request,

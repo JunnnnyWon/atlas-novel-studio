@@ -83,6 +83,10 @@ function asStringArray(value: unknown, limit = 8): string[] {
   return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, limit);
 }
 
+function cleanTitleCandidate(value: string): string {
+  return value.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 // --- Genesis -----------------------------------------------------------------
 
 export type GenesisRun = { result: GenesisResult; provider: Provider; fallback: boolean };
@@ -138,7 +142,7 @@ export async function runManuscriptOverview(project: Project): Promise<OverviewS
     task: "overview",
     json: true,
     temperature: 0.25,
-    maxTokens: 2400,
+    maxTokens: 2600,
     timeoutMs: 90_000,
     requireKeys: ["logline", "premise"],
   });
@@ -171,10 +175,19 @@ export async function runManuscriptOverview(project: Project): Promise<OverviewS
         };
       }).slice(0, chapterByNumber.length)
     : [];
+  const primaryTitle = typeof parsed.title === "string" && parsed.title.trim()
+    ? cleanTitleCandidate(parsed.title)
+    : "";
+  const titleCandidates = [primaryTitle, ...asStringArray(parsed.titleCandidates, 6).map(cleanTitleCandidate)]
+    .filter((value, index, values) => value.length >= 2 && values.indexOf(value) === index)
+    .slice(0, 6);
+  const suggestedTitle = titleCandidates[0] || project.title;
+
   return {
     ok: true,
     suggestion: {
-      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim().slice(0, 120) : project.title,
+      title: suggestedTitle,
+      titleCandidates: titleCandidates.length > 1 ? titleCandidates : undefined,
       genre: typeof parsed.genre === "string" && parsed.genre.trim() ? parsed.genre.trim().slice(0, 80) : project.genre,
       logline: parsed.logline.trim().slice(0, 300),
       premise: parsed.premise.trim().slice(0, 800),
@@ -204,12 +217,53 @@ const EXTRACT_MAX_CHUNKS = 100;
 const EXTRACT_CONCURRENCY = 4;
 const EXTRACT_TIMEOUT_MS = Number(process.env.ATLAS2_EXTRACT_TIMEOUT_MS || 90000);
 
+function compactEvidence(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function evidenceTokens(value: string): string[] {
+  return value.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+}
+
+function statementHasUsefulOverlap(statement: string, evidenceText: string): boolean {
+  const statementCompact = compactEvidence(statement);
+  const evidenceCompact = compactEvidence(evidenceText);
+  if (statementCompact.length >= 8 && evidenceCompact.includes(statementCompact)) return true;
+  if (evidenceCompact.length >= 8 && statementCompact.includes(evidenceCompact)) return true;
+
+  const statementWords = [...new Set(evidenceTokens(statement))];
+  const evidenceWords = new Set(evidenceTokens(evidenceText));
+  const overlap = statementWords.filter((word) => evidenceWords.has(word)).length;
+  const required = Math.min(3, Math.max(2, Math.ceil(statementWords.length * 0.3)));
+  return overlap >= required;
+}
+
 function candidateMatchesEvidenceKind(
   kind: CanonKind,
+  title: string,
+  statement: string,
   evidence: string[],
   sourceSpans: Map<string, Source["spans"][number]>,
 ) {
-  return evidence.some((id) => classifyCanonSentence(sourceSpans.get(id)?.text || "") === kind);
+  const titleCompact = compactEvidence(title);
+  return evidence.some((id) => {
+    const evidenceText = sourceSpans.get(id)?.text || "";
+    if (classifyCanonSentence(evidenceText) === kind) return true;
+
+    // The deterministic classifier is intentionally conservative. Named people and
+    // settings are still safe to retain when the cited sentence itself contains the
+    // title (or closely matches the proposed fact), while event/relationship claims
+    // continue to require an explicit classifier match.
+    const evidenceCompact = compactEvidence(evidenceText);
+    if (kind === "character") {
+      return titleCompact.length >= 2 && evidenceCompact.includes(titleCompact);
+    }
+    if (kind === "setting") {
+      return (titleCompact.length >= 2 && evidenceCompact.includes(titleCompact))
+        || statementHasUsefulOverlap(statement, evidenceText);
+    }
+    return false;
+  });
 }
 
 function windowSpans(spans: Source["spans"], maxChars = EXTRACT_CHUNK_CHARS, maxWindows = EXTRACT_MAX_CHUNKS) {
@@ -289,9 +343,10 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
       const statement = typeof c.statement === "string" ? c.statement.trim() : "";
       if (statement.length < 3) continue;
       const evidence = asStringArray(c.evidence, 6).filter((id) => spanIds.has(id));
-      if (evidence.length === 0 || !candidateMatchesEvidenceKind(kind, evidence, sourceSpans)) continue;
+      if (evidence.length === 0) continue;
       const title = sanitizeCanonTitle(typeof c.title === "string" ? c.title : "", statement);
       if (!isAcceptableExtractCandidate({ kind, title, statement })) continue;
+      if (!candidateMatchesEvidenceKind(kind, title, statement, evidence, sourceSpans)) continue;
       const origin = result.provider ?? extractRouteProvider();
       collected.push({
         id: newId("cand"),
@@ -519,8 +574,8 @@ export async function runManuscriptAssist(input: {
   const response = await callLlm(manuscriptAssistMessages(input), {
     task: "assist",
     json: true,
-    temperature: 0.35,
-    maxTokens: 1200,
+    temperature: input.action === "immersion" ? 0.45 : 0.35,
+    maxTokens: 2200,
     timeoutMs: 60_000,
     requireKeys: ["diagnosis"],
   });
