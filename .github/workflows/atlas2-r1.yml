@@ -24,10 +24,9 @@ jobs:
           --health-retries 10
     env:
       CI: true
-      ATLAS2_E2E_STUB: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
           cache: npm
@@ -50,6 +49,7 @@ jobs:
         env:
           DATABASE_URL: ""
           ATLAS2_TEST_DATABASE_URL: ""
+          ATLAS2_E2E_STUB: ""
       - name: Postgres integration
         run: npx vitest run src/lib/atlas2/store.integration.test.ts
         env:
@@ -86,8 +86,10 @@ jobs:
       - name: Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: Playwright UI E2E
+        env:
+          ATLAS2_E2E_STUB: "1"
         run: npx playwright test --project=chromium
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: playwright-report
@@ -103,12 +105,12 @@ jobs:
       CI: true
       ATLAS2_E2E_STUB: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install
         run: npm ci
       - name: Visual regression
         run: npx playwright test --project=visual
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: visual-report
