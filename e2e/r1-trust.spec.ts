@@ -53,11 +53,11 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
     await selectAllManuscript(page);
-    await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /문장 다듬기|^윤문/ }).click();
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견|^윤문/ })).toBeVisible({ timeout: 15_000 });
     await editor.click({ position: { x: 8, y: 8 } });
     await expect(page.getByText("이 제안은 이전 선택 영역 기준입니다")).toBeVisible();
-    await expect(page.getByRole("button", { name: "적용" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ })).toBeDisabled();
   });
 
   test("6. AI 대안 적용 후 undo가 가능하다", async ({ page, request }) => {
@@ -65,9 +65,9 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
     await selectAllManuscript(page);
-    await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "적용" }).click();
+    await page.getByRole("button", { name: /문장 다듬기|^윤문/ }).click();
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견|^윤문/ })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ }).click();
     await page.getByTestId("assist-undo").click();
     await expect(editor).toContainText("적용할 문장");
   });
@@ -85,7 +85,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다. 세린은 안으로 들어갔다. 세린은 기록을 읽었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("button", { name: /이 회차에서 설정 찾기|현재 버전 분석/ }).click();
-    await expect(page.getByText(/새로 찾은 설정|재확인/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: /새로 찾은 설정/ })).toBeVisible({ timeout: 20_000 });
   });
 
   test("9. citation 클릭이 가능하다", async ({ page, request }) => {
