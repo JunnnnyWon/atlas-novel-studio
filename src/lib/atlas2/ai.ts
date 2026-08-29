@@ -581,7 +581,7 @@ export async function runManuscriptAssist(input: {
   });
 
   if (!hasLlmFor("assist")) {
-    if (input.action !== "canon-check") {
+    if (input.action !== "canon-check" && input.action !== "canon-conflict" && input.action !== "pov-diagnose" && input.action !== "redundancy-diagnose") {
       return unavailable("AI 편집 도우미가 연결되지 않아 문장 대안을 만들 수 없습니다.");
     }
     const local = reviewFallback(input.project, "선택 문장", input.selectedText);

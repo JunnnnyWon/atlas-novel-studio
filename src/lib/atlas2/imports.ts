@@ -27,6 +27,7 @@ export type ImportItemInput = {
   contentType?: string;
   sha256: string;
   order: number;
+  keepWhole?: boolean;
   forceDuplicate?: boolean;
 };
 export type ImportItem = {
@@ -127,11 +128,11 @@ export async function createImportBatch(projectId: string, externalUserId: strin
       const itemId = newId("item");
       await client.query(
         `INSERT INTO atlas2_import_items
-         (id, batch_id, project_id, item_order, filename, title, size_bytes, content_type, sha256, force_duplicate)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, LOWER($9), $10)`,
+         (id, batch_id, project_id, item_order, filename, title, size_bytes, content_type, sha256, force_duplicate, keep_whole)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, LOWER($9), $10, $11)`,
         [itemId, batchId, projectId, item.order, item.filename.slice(0, 255),
           (item.title || item.filename.replace(/\.[^.]+$/, "")).trim().slice(0, 120), item.size,
-          item.contentType || "application/octet-stream", item.sha256, Boolean(item.forceDuplicate)],
+          item.contentType || "application/octet-stream", item.sha256, Boolean(item.forceDuplicate), Boolean(item.keepWhole)],
       );
     }
   });
@@ -403,7 +404,9 @@ async function importClaimedItem(item: Record<string, unknown>) {
         || suggestion.suggestionSource === "chapter-heading"
         || (suggestion.suggestionSource === "filename" && suggestion.suggestedChapterTitle !== "1화");
       const fallbackTitle = String(inferredChapter ? suggestion.suggestedChapterTitle : item.title || suggestion.suggestedChapterTitle).slice(0, 120);
-      const chapters = chaptersFromManuscript(text, fallbackTitle);
+      const chapters = item.keep_whole
+        ? [{ title: String(item.title || fallbackTitle).slice(0, 120), content: text }]
+        : chaptersFromManuscript(text, fallbackTitle);
       if (chapters.some((chapter) => chapter.content.length > MAX_MANUSCRIPT_CHARS)) {
         throw new Error("한 회차 원고는 50만 자까지입니다.");
       }

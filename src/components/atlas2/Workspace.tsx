@@ -1,11 +1,17 @@
 "use client";
 
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
-import LandingV2 from "./LandingV2";
 import { useAtlasSession } from "./useAtlasSession";
 
 export default function Workspace() {
   const session = useAtlasSession();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (session.canAccess) router.replace("/projects");
+  }, [session.canAccess, router]);
 
   if (session.authMode === "loading") {
     return <div className="home" />;
@@ -19,5 +25,5 @@ export default function Workspace() {
     return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} error={session.betaError} />;
   }
 
-  return <LandingV2 sessionUser={session.sessionUser} />;
+  return <div className="home" data-testid="home-redirect" />;
 }

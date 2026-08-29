@@ -2,6 +2,9 @@ import { backfillProjectLifecycle } from "./source-lifecycle";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AtlasProjectRole } from "@/lib/atlas-auth";
+import { isArchiveRestorable } from "./archive";
+import { normalizeChapterWorkflow } from "./chapter-workflow";
+import { buildProjectSummary } from "./project-summary";
 import type { ManuscriptChapter, ManuscriptRevision, Project, ProjectSummary } from "./types";
 
 export function atlas2DataDir() {
@@ -76,7 +79,10 @@ export function normalizeProject(project: Project): Project {
     ...project,
     creationMode: project.creationMode === "manuscript" ? "manuscript" : "idea",
     manuscripts: Array.isArray(project.manuscripts)
-      ? project.manuscripts.slice().sort((a, b) => a.order - b.order)
+      ? project.manuscripts.slice().sort((a, b) => a.order - b.order).map((chapter) => ({
+        ...chapter,
+        ...normalizeChapterWorkflow(chapter),
+      }))
       : [],
     manuscriptRevisions: Array.isArray(project.manuscriptRevisions) ? project.manuscriptRevisions : [],
     sources: Array.isArray(project.sources) ? project.sources : [],
@@ -90,17 +96,7 @@ export function normalizeProject(project: Project): Project {
 }
 
 function summary(project: Project, role?: AtlasProjectRole): ProjectSummary {
-  return {
-    id: project.id,
-    title: project.title,
-    genre: project.genre,
-    topic: project.topic,
-    updatedAt: project.updatedAt,
-    sourceCount: project.sources.filter((source) => (source.state || "active") === "active").length,
-    canonCount: project.candidates.filter((candidate) => candidate.status === "approved").length,
-    manuscriptCount: project.manuscripts.filter((chapter) => !chapter.deletedAt).length,
-    role,
-  };
+  return buildProjectSummary(project, role);
 }
 
 export async function ensureAtlas2User(externalUserId: string, profile?: {
@@ -249,8 +245,43 @@ export async function removeProjectMember(projectId: string, memberId: string) {
 }
 
 export async function archiveProject(projectId: string) {
-  if (!hasPostgres()) return false;
-  const result = await (await db()).query(`UPDATE atlas_projects SET archived_at = NOW() WHERE id = $1 AND archived_at IS NULL`, [projectId]);
+  if (!hasPostgres()) {
+    const project = await getProject(projectId);
+    if (!project || project.archivedAt) return false;
+    await ensureDir();
+    await writeFile(projectPath(projectId), JSON.stringify({ ...project, archivedAt: Date.now(), updatedAt: Date.now() }, null, 2), "utf8");
+    return true;
+  }
+  const result = await (await db()).query(
+    `UPDATE atlas_projects
+     SET archived_at = NOW(),
+         project_state = jsonb_set(COALESCE(project_state, '{}'::jsonb), '{archivedAt}', to_jsonb((EXTRACT(EPOCH FROM NOW()) * 1000)::bigint))
+     WHERE id = $1 AND archived_at IS NULL`,
+    [projectId],
+  );
+  return Boolean(result.rowCount);
+}
+
+export async function restoreArchivedProject(projectId: string) {
+  if (!hasPostgres()) {
+    try {
+      const project = normalizeProject(JSON.parse(await readFile(projectPath(projectId), "utf8")) as Project);
+      if (!isArchiveRestorable(project.archivedAt)) return false;
+      const next = { ...project };
+      delete next.archivedAt;
+      await writeFile(projectPath(projectId), JSON.stringify({ ...next, updatedAt: Date.now() }, null, 2), "utf8");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const result = await (await db()).query(
+    `UPDATE atlas_projects
+     SET archived_at = NULL,
+         project_state = COALESCE(project_state, '{}'::jsonb) - 'archivedAt'
+     WHERE id = $1 AND archived_at IS NOT NULL AND archived_at > NOW() - INTERVAL '30 days'`,
+    [projectId],
+  );
   return Boolean(result.rowCount);
 }
 
@@ -299,8 +330,12 @@ async function syncManuscripts(
     id: string; title: string; chapter_order: number; version: number; last_analyzed_revision_id: string | null;
     content: string; content_rich: unknown | null; deleted_at: Date | null;
     active_analysis_source_id: string | null; analyzed_version: number | null;
+    workflow_status: string | null; target_characters: number | null;
+    deadline_at: Date | null; published_at: Date | null;
+    pov_character: string | null; chapter_goal: string | null; author_note: string | null; hook_note: string | null;
   }>(`SELECT id, title, chapter_order, version, last_analyzed_revision_id, content, content_rich, deleted_at,
-      active_analysis_source_id, analyzed_version
+      active_analysis_source_id, analyzed_version, workflow_status, target_characters, deadline_at, published_at,
+      pov_character, chapter_goal, author_note, hook_note
       FROM atlas_manuscript_chapters WHERE project_id = $1`, [projectId]);
   const storedById = new Map(stored.rows.map((row) => [row.id, row]));
   const orderChanged = chapters.some((chapter) => storedById.get(chapter.id)?.chapter_order !== chapter.order);
@@ -316,21 +351,38 @@ async function syncManuscripts(
       && previous.last_analyzed_revision_id === (chapter.lastAnalyzedRevisionId || null)
       && deletedEqual
       && previous.active_analysis_source_id === (chapter.activeAnalysisSourceId || null)
-      && previous.analyzed_version === (chapter.analyzedVersion ?? null)) continue;
+      && previous.analyzed_version === (chapter.analyzedVersion ?? null)
+      && (previous.workflow_status || "draft") === (chapter.workflowStatus || "draft")
+      && previous.target_characters === (chapter.targetCharacters ?? null)
+      && Boolean(previous.deadline_at) === Boolean(chapter.deadlineAt)
+      && Boolean(previous.published_at) === Boolean(chapter.publishedAt)
+      && (previous.pov_character || null) === (chapter.povCharacter || null)
+      && (previous.chapter_goal || null) === (chapter.chapterGoal || null)
+      && (previous.author_note || null) === (chapter.authorNote || null)
+      && (previous.hook_note || null) === (chapter.hookNote || null)) continue;
     await client.query(
       `INSERT INTO atlas_manuscript_chapters
        (id, project_id, title, chapter_order, content, content_rich, version, created_at, updated_at,
-        deleted_at, active_analysis_source_id, analyzed_version)
+        deleted_at, active_analysis_source_id, analyzed_version, workflow_status, target_characters,
+        deadline_at, published_at, pov_character, chapter_goal, author_note, hook_note)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, to_timestamp($8 / 1000.0), to_timestamp($9 / 1000.0),
-        to_timestamp($10::double precision / 1000.0), $11, $12)
+        to_timestamp($10::double precision / 1000.0), $11, $12, $13, $14,
+        to_timestamp($15::double precision / 1000.0), to_timestamp($16::double precision / 1000.0), $17, $18, $19, $20)
        ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, chapter_order = EXCLUDED.chapter_order,
          content = EXCLUDED.content, content_rich = EXCLUDED.content_rich, version = EXCLUDED.version,
          updated_at = EXCLUDED.updated_at, deleted_at = EXCLUDED.deleted_at,
-         active_analysis_source_id = EXCLUDED.active_analysis_source_id, analyzed_version = EXCLUDED.analyzed_version`,
+         active_analysis_source_id = EXCLUDED.active_analysis_source_id, analyzed_version = EXCLUDED.analyzed_version,
+         workflow_status = EXCLUDED.workflow_status, target_characters = EXCLUDED.target_characters,
+         deadline_at = EXCLUDED.deadline_at, published_at = EXCLUDED.published_at,
+         pov_character = EXCLUDED.pov_character, chapter_goal = EXCLUDED.chapter_goal,
+         author_note = EXCLUDED.author_note, hook_note = EXCLUDED.hook_note`,
       [chapter.id, projectId, chapter.title, chapter.order, chapter.content,
         chapter.contentRich ? JSON.stringify(chapter.contentRich) : null,
         chapter.version, chapter.createdAt, chapter.updatedAt, chapter.deletedAt ?? null,
-        chapter.activeAnalysisSourceId || null, chapter.analyzedVersion ?? null],
+        chapter.activeAnalysisSourceId || null, chapter.analyzedVersion ?? null,
+        chapter.workflowStatus || "draft", chapter.targetCharacters ?? null,
+        chapter.deadlineAt ?? null, chapter.publishedAt ?? null,
+        chapter.povCharacter || null, chapter.chapterGoal || null, chapter.authorNote || null, chapter.hookNote || null],
     );
   }
   for (const revision of revisions) {
@@ -515,7 +567,15 @@ export async function getProject(id: string): Promise<Project | null> {
       last_analyzed_revision_id AS "lastAnalyzedRevisionId",
       (extract(epoch FROM deleted_at) * 1000)::bigint AS "deletedAt",
       active_analysis_source_id AS "activeAnalysisSourceId",
-      analyzed_version AS "analyzedVersion"
+      analyzed_version AS "analyzedVersion",
+      workflow_status AS "workflowStatus",
+      target_characters AS "targetCharacters",
+      (extract(epoch FROM deadline_at) * 1000)::bigint AS "deadlineAt",
+      (extract(epoch FROM published_at) * 1000)::bigint AS "publishedAt",
+      pov_character AS "povCharacter",
+      chapter_goal AS "chapterGoal",
+      author_note AS "authorNote",
+      hook_note AS "hookNote"
       FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`, [id]),
     database.query(`SELECT id, chapter_id AS "chapterId", content, content_rich AS "contentRich",
       title, checksum, version, reason,
@@ -549,6 +609,9 @@ export async function getProject(id: string): Promise<Project | null> {
       createdAt: Number(row.createdAt),
       updatedAt: Number(row.updatedAt),
       deletedAt: row.deletedAt == null ? undefined : Number(row.deletedAt),
+      deadlineAt: row.deadlineAt == null ? undefined : Number(row.deadlineAt),
+      publishedAt: row.publishedAt == null ? undefined : Number(row.publishedAt),
+      targetCharacters: row.targetCharacters == null ? undefined : Number(row.targetCharacters),
     })),
     manuscriptRevisions: revisions.rows.map((row) => ({ ...row, createdAt: Number(row.createdAt) })),
     sources: sources.rows.map((row) => ({
@@ -569,16 +632,34 @@ export async function listProjects(externalUserId?: string): Promise<ProjectSumm
       try { return normalizeProject(JSON.parse(await readFile(join(DATA_DIR, file), "utf8")) as Project); }
       catch { return null; }
     }));
-    return projects.filter((project): project is Project => Boolean(project)).map((project) => summary(project)).sort((a, b) => b.updatedAt - a.updatedAt);
+    return projects
+      .filter((project): project is Project => project != null && !project.archivedAt)
+      .map((project) => summary(project)).sort((a, b) => b.updatedAt - a.updatedAt);
   }
   if (!externalUserId) return [];
   const userId = await internalUserId(externalUserId);
   return withAtlas2User(userId, async (client) => {
-    const result = await client.query<{ project_state: Project; role: AtlasProjectRole; source_count: string; canon_count: string; manuscript_count: string }>(
+    const result = await client.query<{
+      project_state: Project;
+      role: AtlasProjectRole;
+      source_count: string;
+      canon_count: string;
+      manuscript_count: string;
+      character_count: string;
+      pending_count: string;
+      revalidation_count: string;
+      recent_chapter_title: string | null;
+      recent_chapter_id: string | null;
+    }>(
       `SELECT p.project_state, m.role,
          (SELECT COUNT(*)::text FROM atlas2_sources s WHERE s.project_id = p.id) AS source_count,
          (SELECT COUNT(*)::text FROM atlas2_canon_candidates c WHERE c.project_id = p.id AND c.status = 'approved') AS canon_count,
-         (SELECT COUNT(*)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL) AS manuscript_count
+         (SELECT COUNT(*)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL) AS manuscript_count,
+         (SELECT COALESCE(SUM(length(ch.content)), 0)::text FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL) AS character_count,
+         (SELECT COUNT(*)::text FROM atlas2_canon_candidates c WHERE c.project_id = p.id AND c.status = 'pending') AS pending_count,
+         (SELECT COUNT(*)::text FROM atlas2_canon_candidates c WHERE c.project_id = p.id AND c.status = 'needs_revalidation') AS revalidation_count,
+         (SELECT ch.title FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL ORDER BY ch.updated_at DESC LIMIT 1) AS recent_chapter_title,
+         (SELECT ch.id FROM atlas_manuscript_chapters ch WHERE ch.project_id = p.id AND ch.deleted_at IS NULL ORDER BY ch.updated_at DESC LIMIT 1) AS recent_chapter_id
        FROM atlas_projects p
        JOIN atlas2_project_memberships m ON m.project_id = p.id
        WHERE m.user_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC`,
@@ -589,6 +670,42 @@ export async function listProjects(externalUserId?: string): Promise<ProjectSumm
       sourceCount: Number(row.source_count),
       canonCount: Number(row.canon_count),
       manuscriptCount: Number(row.manuscript_count),
+      characterCount: Number(row.character_count),
+      pendingCanonCount: Number(row.pending_count),
+      revalidationCount: Number(row.revalidation_count),
+      recentChapterTitle: row.recent_chapter_title || undefined,
+      recentChapterId: row.recent_chapter_id || undefined,
+    }));
+  });
+}
+
+export async function listArchivedProjects(externalUserId?: string): Promise<ProjectSummary[]> {
+  if (!hasPostgres()) {
+    await ensureDir();
+    const files = (await readdir(DATA_DIR).catch(() => [])).filter((file) => file.endsWith(".json") && !file.endsWith(".vectors.json"));
+    const projects = await Promise.all(files.map(async (file) => {
+      try { return normalizeProject(JSON.parse(await readFile(join(DATA_DIR, file), "utf8")) as Project); }
+      catch { return null; }
+    }));
+    return projects
+      .filter((project): project is Project => project != null && isArchiveRestorable(project.archivedAt))
+      .map((project) => summary(project))
+      .sort((a, b) => (b.archivedAt || 0) - (a.archivedAt || 0));
+  }
+  if (!externalUserId) return [];
+  const userId = await internalUserId(externalUserId);
+  return withAtlas2User(userId, async (client) => {
+    const result = await client.query<{ project_state: Project; role: AtlasProjectRole; archived_at: Date }>(
+      `SELECT p.project_state, m.role, p.archived_at
+       FROM atlas_projects p
+       JOIN atlas2_project_memberships m ON m.project_id = p.id
+       WHERE m.user_id = $1 AND p.archived_at IS NOT NULL AND p.archived_at > NOW() - INTERVAL '30 days'
+       ORDER BY p.archived_at DESC`,
+      [userId],
+    );
+    return result.rows.map((row) => ({
+      ...summary(normalizeProject({ ...row.project_state, archivedAt: row.archived_at.getTime() }), row.role),
+      archivedAt: row.archived_at.getTime(),
     }));
   });
 }

@@ -159,6 +159,21 @@ describe("canon extraction prompt titles", () => {
   });
 });
 
+describe("FE-15 studio copy", () => {
+  it("ships the writer-facing labels in the studio chrome", () => {
+    const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
+    const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
+    const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
+    expect(studioSource).toContain("FE15.addNote");
+    expect(studioSource).toContain("FE15.submissionPack");
+    expect(studioSource).toContain("준비 중");
+    expect(editorSource).toContain("문장 다듬기");
+    expect(editorSource).toContain("data-testid=\"assist-undo\"");
+    expect(editorSource).toContain("data-testid=\"primary-toolbar\"");
+    expect(dockSource).toContain("설정·연속성 점검");
+  });
+});
+
 describe("studio theme and chapter delete helpers", () => {
   it("parses stored theme values with light as the default", () => {
     expect(parseStudioTheme("dark")).toBe("dark");

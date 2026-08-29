@@ -195,24 +195,39 @@ export function reviewMessages(project: Project, draftLabel: string, draft: stri
 // --- Selection-based manuscript assistance ---------------------------------
 
 const ASSIST_LABEL: Record<ManuscriptAssistAction, string> = {
-  polish: "웹소설 윤문",
+  polish: "문장을 자연스럽게 다듬기",
+  "polish-sentence": "문장을 자연스럽게 다듬기",
+  "polish-dialogue": "대사를 인물 말투에 맞게 다듬기",
   dialogue: "대사를 캐릭터답고 자연스럽게 다듬기",
+  "raise-immersion": "장면의 몰입감을 높이되 사건을 바꾸지 않기",
   immersion: "장면의 몰입감과 다음 문장으로 넘어가는 힘을 살리기",
+  "mobile-breath": "모바일 호흡에 맞게 문장 길이를 정리하기",
   "webnovel-flow": "모바일 웹소설 호흡과 문단을 정리하기",
   clarify: "의미를 더 명확하게 만들기",
   "preserve-tone": "현재 문체와 리듬을 유지하며 다듬기",
   diagnose: "중복과 어색한 표현을 진단하기",
   "canon-check": "승인 설정과 충돌하는지 확인하기",
+  "canon-conflict": "승인 설정과 충돌하는지 확인하기",
+  "pov-diagnose": "시점과 화자가 흔들린 곳을 진단하기",
+  "redundancy-diagnose": "중복과 어색한 표현을 진단하기",
 };
 
 const ASSIST_RULE: Record<ManuscriptAssistAction, string> = {
   polish:
     "어색하거나 지나치게 긴 문장, 같은 의미의 반복, 늘어지는 설명을 정리하세요. 문장을 과하게 문학적으로 꾸미지 말고 웹소설로 자연스럽게 읽히게 하세요.",
+  "polish-sentence":
+    "어색하거나 지나치게 긴 문장, 같은 의미의 반복, 늘어지는 설명을 정리하세요. 문장을 과하게 문학적으로 꾸미지 말고 웹소설로 자연스럽게 읽히게 하세요.",
   dialogue:
+    "선택 영역의 대사와 바로 붙은 지문만 다룹니다. 캐릭터의 기존 말투와 성격을 유지하고, 설명조 대사와 지문-대사 간 정보 반복을 줄이며, 감정이 강한 장면을 지나치게 정제하지 마세요.",
+  "polish-dialogue":
     "선택 영역의 대사와 바로 붙은 지문만 다룹니다. 캐릭터의 기존 말투와 성격을 유지하고, 설명조 대사와 지문-대사 간 정보 반복을 줄이며, 감정이 강한 장면을 지나치게 정제하지 마세요.",
   immersion:
     "사건을 바꾸지 않는 범위에서 긴장감, 감정 흐름, 행동의 인과, 정보 공개 타이밍, 장면 속도와 다음 장면으로 넘어가는 힘을 높이세요. 선택 영역 안에서는 문장 순서나 문단 배치를 조정할 수 있습니다.",
+  "raise-immersion":
+    "사건을 바꾸지 않는 범위에서 긴장감, 감정 흐름, 행동의 인과, 정보 공개 타이밍, 장면 속도와 다음 장면으로 넘어가는 힘을 높이세요. 선택 영역 안에서는 문장 순서나 문단 배치를 조정할 수 있습니다.",
   "webnovel-flow":
+    "모바일 화면에서 읽는 흐름을 기준으로 긴 문단을 나누고, 중요한 대사와 행동이 묻히지 않게 하며, 한 문단에 몰린 정보와 불필요한 수식어를 줄이세요.",
+  "mobile-breath":
     "모바일 화면에서 읽는 흐름을 기준으로 긴 문단을 나누고, 중요한 대사와 행동이 묻히지 않게 하며, 한 문단에 몰린 정보와 불필요한 수식어를 줄이세요.",
   clarify:
     "모호한 주어, 인과, 시간 순서와 장면 정보를 원문에 있는 범위에서 명확하게 하세요.",
@@ -222,6 +237,12 @@ const ASSIST_RULE: Record<ManuscriptAssistAction, string> = {
     "대안을 억지로 만들지 말고 중복, 어색한 표현, 시점 흔들림, 과도하거나 부족한 설명을 짧고 구체적으로 진단하세요.",
   "canon-check":
     "선택 문장이 승인 설정의 사건, 관계, 지식 상태와 충돌하는지만 확인하세요. 충돌이 없으면 없다고 명확히 답하세요.",
+  "canon-conflict":
+    "선택 문장이 승인 설정의 사건, 관계, 지식 상태와 충돌하는지만 확인하세요. 충돌이 없으면 없다고 명확히 답하세요.",
+  "pov-diagnose":
+    "시점과 화자가 흔들린 곳만 짧고 구체적으로 진단하세요. 대안을 억지로 만들지 마세요.",
+  "redundancy-diagnose":
+    "중복과 어색한 표현만 짧고 구체적으로 진단하세요. 대안을 억지로 만들지 마세요.",
 };
 
 export function manuscriptAssistMessages(input: {
@@ -235,6 +256,7 @@ export function manuscriptAssistMessages(input: {
   const canonBlock = canon.map((c) => `- [${c.id}] ${c.statement}`).join("\n") || "(승인 설정 없음)";
   const alternativesRule =
     input.action === "diagnose" || input.action === "canon-check"
+      || input.action === "canon-conflict" || input.action === "pov-diagnose" || input.action === "redundancy-diagnose"
       ? "대안이 실제로 도움이 될 때만 alternatives에 넣고, 필요 없으면 빈 배열로 두세요."
       : "작가가 고를 수 있도록 의미를 바꾸지 않는 대안 2~3개를 alternatives에 넣으세요. 문단 작업은 문자열 안의 줄바꿈으로 표현할 수 있습니다.";
   return [
@@ -244,7 +266,8 @@ export function manuscriptAssistMessages(input: {
         SYSTEM_BASE +
         " 당신은 대필자가 아니라 웹소설 전문 편집자입니다. 선택되지 않은 문장을 다시 쓰거나 다음 내용을 창작하지 마세요. " +
         "원작의 세계관, 설정, 사건, 인물 관계, 캐릭터 성격과 말투, 작가의 분위기를 보존하고 원문에 없는 복선·떡밥·정보를 추가하지 마세요. " +
-        "고유명사·시점·말투·의미를 바꾸지 마세요. 대안이 원문을 지키지 못하면 빈 alternatives를 반환하세요.",
+        "고유명사·시점·말투·의미를 바꾸지 마세요. 문체 유지는 기본 가드레일입니다. 따로 문체를 바꾸라는 요청이 없으면 현재 문체와 리듬을 유지하세요. " +
+        "대안이 원문을 지키지 못하면 빈 alternatives를 반환하세요.",
     },
     {
       role: "user" as const,

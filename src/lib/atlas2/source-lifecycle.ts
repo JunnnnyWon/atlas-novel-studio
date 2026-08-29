@@ -63,7 +63,7 @@ export function freshApprovedCanon(project: Project): CanonCandidate[] {
   return project.candidates.filter((candidate) => {
     if (candidate.status !== "approved") return false;
     const sourceIds = evidenceSourceIdsFor(candidate, project);
-    if (sourceIds.length === 0) return false;
+    if (sourceIds.length === 0) return candidate.origin === "local";
     return sourceIds.every((id) => active.has(id));
   });
 }

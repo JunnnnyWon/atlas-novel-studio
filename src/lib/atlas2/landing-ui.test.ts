@@ -44,7 +44,7 @@ describe("landing FAQ toggle from default start state", () => {
 
   it("points one-line idea FAQ to project manager", () => {
     const answer = LANDING_FAQS.find((item) => item.q.includes("아이디어"))?.a || "";
-    expect(answer).toMatch(/프로젝트 관리/);
+    expect(answer).toMatch(/내 작품/);
   });
 });
 
@@ -52,7 +52,7 @@ describe("landing project manager CTA", () => {
   it("resolves to the projects route used by the shipped landing", () => {
     expect(projectManagerCtaHref()).toBe("/projects");
     expect(projectManagerCtaHref()).toBe(PROJECT_MANAGER_PATH);
-    expect(landingSource).toContain("프로젝트 관리");
+    expect(landingSource).toContain("내 작품");
     expect(landingSource).toContain("PROJECT_MANAGER_PATH");
     expect(landingSource).not.toContain("새 프로젝트 시작하기");
     expect(landingSource).not.toContain("작업실로 이동");

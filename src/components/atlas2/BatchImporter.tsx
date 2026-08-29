@@ -21,6 +21,11 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [fileTitles, setFileTitles] = useState<string[]>([]);
+  const [keepWhole, setKeepWhole] = useState<boolean[]>([]);
+  const [forceDuplicate, setForceDuplicate] = useState(false);
+  const [duplicateWarning, setDuplicateWarning] = useState("");
+  const [dragging, setDragging] = useState<number | null>(null);
   const [batches, setBatches] = useState<ImportBatch[]>([]);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
@@ -64,39 +69,58 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
     if (sorted.length > 50) { setError("한 번에 파일 50개까지 가져올 수 있습니다."); return; }
     if (total > 200 * 1024 * 1024) { setError("전체 파일 크기는 200MB까지입니다."); return; }
     if (unsupported) { setError(manuscriptFormatError(unsupported.name)); return; }
-    setFiles(sorted); setError(""); setProgress({ done: 0, total: sorted.length });
+    setFiles(sorted);
+    setFileTitles(sorted.map((file) => file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim()));
+    setKeepWhole(sorted.map(() => false));
+    const names = new Map<string, number>();
+    for (const file of sorted) names.set(`${file.name}:${file.size}`, (names.get(`${file.name}:${file.size}`) || 0) + 1);
+    const dupes = [...names.values()].some((count) => count > 1);
+    setDuplicateWarning(dupes ? "같은 이름·크기 파일이 있습니다. 중복이면 건너뛰거나, 아래 저장 시 강제로 넣을 수 있습니다." : "");
+    setError("");
+    setProgress({ done: 0, total: sorted.length });
   };
 
-  const upload = async () => {
+  const reorder = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0) return;
+    const move = <T,>(items: T[]) => {
+      const next = items.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    };
+    setFiles((current) => move(current));
+    setFileTitles((current) => move(current));
+    setKeepWhole((current) => move(current));
+  };
+
+  const upload = async (analyzeAfter: boolean) => {
     if (!files.length) return;
     setUploading(true);
     try {
-      const resumable = batches.find((batch) => batch.status === "receiving" && batch.items.length === files.length);
-      if (resumable) {
-        try {
-          await client.resumeImportBatch(project.id, resumable, files, (done, total) => setProgress({ done, total }));
-        } catch (resumeError) {
-          if (!(resumeError as Error).message.includes("같은 파일을 다시 선택")) throw resumeError;
-          await client.cancelImportBatch(project.id, resumable.id);
-          await client.createImportBatch(project.id, destination, files, (done, total) => setProgress({ done, total }));
-        }
-      } else await client.createImportBatch(project.id, destination, files, (done, total) => setProgress({ done, total }));
+      const created = await client.createImportBatch(
+        project.id,
+        destination,
+        files,
+        (done, total) => setProgress({ done, total }),
+        { titles: fileTitles, forceDuplicate, keepWhole },
+      );
       setFiles([]);
+      setFileTitles([]);
+      setKeepWhole([]);
       if (inputRef.current) inputRef.current.value = "";
       flash(`${progress.total || files.length}개 파일을 저장 대기열에 넣었습니다.`);
       await refresh();
+      if (analyzeAfter) await client.analyzeImportBatch(project.id, created.batch.id).then(() => refresh()).catch((error) => flash(error.message, true));
     } catch (uploadError) {
-      setError((uploadError as Error).message);
+      const message = (uploadError as Error).message;
+      if (message.includes("이미 저장") || message.includes("건너뛰")) setForceDuplicate(true);
+      setError(message);
     } finally { setUploading(false); }
   };
   const moveFile = (index: number, delta: number) => {
     const target = index + delta;
     if (target < 0 || target >= files.length) return;
-    setFiles((current) => {
-      const next = current.slice();
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
+    reorder(index, target);
   };
 
   return (
@@ -111,12 +135,37 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
         {files.length > 0 && <div className="file-preview"><b>{files.length}개 선택됨</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)}MB · 파일명 자연 순서</span></div>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </FileDropzone>}
-      {!readOnly && files.length > 1 && <div className="selected-files" aria-label="가져올 파일 순서">
-        {files.map((file, index) => <div key={`${file.name}-${file.lastModified}`}><span><b>{index + 1}</b>{file.name}</span><div><button className="icon-command" title="위로 이동" onClick={() => moveFile(index, -1)} disabled={index === 0}>↑</button><button className="icon-command" title="아래로 이동" onClick={() => moveFile(index, 1)} disabled={index === files.length - 1}>↓</button></div></div>)}
-      </div>}
+      {!readOnly && files.length > 0 && (
+        <div className="selected-files" aria-label="가져올 파일 순서">
+          {files.map((file, index) => (
+            <div key={`${file.name}-${file.lastModified}-${index}`} draggable onDragStart={() => setDragging(index)} onDragOver={(event) => event.preventDefault()} onDrop={() => {
+              if (dragging == null) return;
+              reorder(dragging, index);
+              setDragging(null);
+            }}>
+              <span><b>{index + 1}</b>
+                <input className="field" value={fileTitles[index] ?? file.name.replace(/\.[^.]+$/, "")} onChange={(event) => setFileTitles((current) => current.map((title, titleIndex) => titleIndex === index ? event.target.value : title))} aria-label={`${file.name} 회차 제목`} />
+                {file.name}
+              </span>
+              <div>
+                <label><input type="checkbox" checked={Boolean(keepWhole[index])} onChange={(event) => setKeepWhole((current) => current.map((value, valueIndex) => valueIndex === index ? event.target.checked : value))} />한 회차로 유지</label>
+                <button className="icon-command" title="위로 이동" onClick={() => moveFile(index, -1)} disabled={index === 0}>↑</button>
+                <button className="icon-command" title="아래로 이동" onClick={() => moveFile(index, 1)} disabled={index === files.length - 1}>↓</button>
+                <button className="icon-command danger" title="목록에서 빼기" onClick={() => {
+                  setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                  setFileTitles((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                  setKeepWhole((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                }}>×</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {duplicateWarning && <p className="inline-warning" role="status">{duplicateWarning}</p>}
       {!readOnly && files.length > 0 && <div className="batch-actions">
-        <span>{uploading ? `${progress.done}/${progress.total} 업로드됨` : "저장 후 분석은 자동으로 시작되지 않습니다."}</span>
-        <button className="btn btn-primary" onClick={() => void upload()} disabled={uploading}>{uploading ? <span className="spinner" /> : `${files.length}개 저장`}</button>
+        <span>{uploading ? `${progress.done}/${progress.total} 업로드됨` : "저장 후 분석은 따로 시작할 수 있습니다."}</span>
+        <button className="btn" onClick={() => void upload(false)} disabled={uploading}>{uploading ? <span className="spinner" /> : "원고만 저장"}</button>
+        <button className="btn btn-primary" onClick={() => void upload(true)} disabled={uploading}>{uploading ? <span className="spinner" /> : "저장 후 설정 찾기"}</button>
       </div>}
       {batches.slice(0, 5).map((batch) => {
         const analysisDone = batch.items.filter((item) => item.analysisStatus === "completed").length;

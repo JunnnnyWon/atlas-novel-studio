@@ -23,7 +23,20 @@ function authenticated(init: RequestInit = {}) {
 }
 
 export type SlimChapterResponse = {
-  chapter: { id: string; version: number; updatedAt: number };
+  chapter: {
+    id: string;
+    version: number;
+    updatedAt: number;
+    order?: number;
+    workflowStatus?: string;
+    targetCharacters?: number;
+    deadlineAt?: number;
+    publishedAt?: number;
+    povCharacter?: string;
+    chapterGoal?: string;
+    authorNote?: string;
+    hookNote?: string;
+  };
   serverVersion: number;
 };
 
@@ -165,10 +178,14 @@ async function uploadBatchFiles(projectId: string, batch: ImportBatch, files: Fi
 export const client = {
   meta: () => jsonFetch<Meta>(`${BASE}/meta`),
 
-  listProjects: () => jsonFetch<{ projects: ProjectSummary[] }>(`${BASE}/projects`),
+  listProjects: (archived = false) =>
+    jsonFetch<{ projects: ProjectSummary[] }>(`${BASE}/projects${archived ? "?archived=1" : ""}`),
 
   deleteProject: (id: string) =>
     jsonFetch<{ ok: true }>(`${BASE}/projects/${id}`, { method: "DELETE" }),
+
+  unarchiveProject: (id: string) =>
+    jsonFetch<{ ok: true }>(`${BASE}/projects/${id}/unarchive`, { method: "POST" }),
 
   startProject: (topic: string) =>
     jsonFetch<{ project: Project; provider: string; fallback: boolean }>(`${BASE}/projects`, {
@@ -202,8 +219,19 @@ export const client = {
     return { project: created.project, batch: completed.batch };
   },
 
-  createImportBatch: async (id: string, destination: ImportDestination, files: File[], onProgress?: (done: number, total: number) => void) => {
-    const items = await manifest(files);
+  createImportBatch: async (
+    id: string,
+    destination: ImportDestination,
+    files: File[],
+    onProgress?: (done: number, total: number) => void,
+    options?: { titles?: string[]; forceDuplicate?: boolean; keepWhole?: boolean[] },
+  ) => {
+    const items = (await manifest(files)).map((item, index) => ({
+      ...item,
+      title: options?.titles?.[index] || item.title,
+      forceDuplicate: options?.forceDuplicate,
+      keepWhole: options?.keepWhole?.[index],
+    }));
     const created = await jsonFetch<{ batch: ImportBatch }>(`${BASE}/projects/${id}/import-batches`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ destination, items }),
     });
@@ -267,6 +295,14 @@ export const client = {
       order?: number;
       checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
       deviceId?: string;
+      workflowStatus?: ManuscriptChapter["workflowStatus"];
+      targetCharacters?: number | null;
+      deadlineAt?: number | null;
+      publishedAt?: number | null;
+      povCharacter?: string | null;
+      chapterGoal?: string | null;
+      authorNote?: string | null;
+      hookNote?: string | null;
     },
     options?: { keepalive?: boolean }
   ) => {
@@ -355,8 +391,8 @@ export const client = {
   decide: (
     id: string,
     candidateId: string,
-    action: "approve" | "reject" | "edit",
-    patch?: { title?: string; statement?: string; kind?: CanonKind }
+    action: "approve" | "reject" | "edit" | "retire" | "reopen" | "update-approved",
+    patch?: { title?: string; statement?: string; kind?: CanonKind; detail?: string; tags?: string[] }
   ) =>
     jsonFetch<{ project: Project; candidate: CanonCandidate }>(`${BASE}/projects/${id}/canon`, {
       method: "POST",
@@ -364,11 +400,33 @@ export const client = {
       body: JSON.stringify({ candidateId, action, patch }),
     }),
 
-  ask: (id: string, question: string) =>
+  createCanon: (
+    id: string,
+    patch: { title: string; statement: string; kind?: CanonKind; detail?: string; tags?: string[] },
+  ) =>
+    jsonFetch<{ project: Project; candidate: CanonCandidate }>(`${BASE}/projects/${id}/canon`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "create", patch }),
+    }),
+
+  ask: (id: string, question: string, extra?: {
+    threadId?: string;
+    parentAnswerId?: string;
+    scope?: ContextAnswer["scope"];
+    currentChapterId?: string;
+  }) =>
     jsonFetch<{ answer: ContextAnswer }>(`${BASE}/projects/${id}/context`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, ...extra }),
+    }),
+
+  pinAnswer: (id: string, pinAnswerId: string, pinned = true) =>
+    jsonFetch<{ answer: ContextAnswer }>(`${BASE}/projects/${id}/context`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinAnswerId, pinned }),
     }),
 
   review: (id: string, draftLabel: string, draft: string) =>

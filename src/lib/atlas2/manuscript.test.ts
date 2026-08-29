@@ -97,4 +97,22 @@ describe("Atlas2 manuscript state", () => {
     expect(project.manuscripts.map((item) => item.id)).toEqual(["chapter-b", "chapter-a"]);
     expect(project.manuscriptRevisions.filter((item) => item.chapterId === "chapter-a")).toHaveLength(20);
   });
+
+  it("patches workflow metadata without bumping the manuscript version", () => {
+    const project = makeProject([chapter("chapter-a", 0)]);
+    const result = updateChapter({
+      project,
+      chapterId: "chapter-a",
+      baseVersion: 1,
+      workflowStatus: "revision",
+      targetCharacters: 3500,
+      chapterGoal: "결말 훅을 남긴다",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.chapter.version).toBe(1);
+    expect(result.chapter.workflowStatus).toBe("revision");
+    expect(result.chapter.targetCharacters).toBe(3500);
+    expect(result.chapter.order).toBe(0);
+  });
 });

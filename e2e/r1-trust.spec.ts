@@ -68,24 +68,24 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await page.getByRole("button", { name: /문장 다듬기|^윤문/ }).click();
     await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견|^윤문/ })).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ }).click();
-    await page.keyboard.press("ControlOrMeta+Z");
+    await page.getByTestId("assist-undo").click();
     await expect(editor).toContainText("적용할 문장");
   });
 
   test("7. 12,000자 점검 coverage를 보여 준다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE.repeat(800)}`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "점검" }).click();
+    await page.getByRole("tab", { name: /점검/ }).click();
     await page.getByRole("button", { name: "이 회차 점검하기" }).click();
     await expect(page.getByTestId("review-coverage")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("review-coverage")).toContainText("자");
   });
 
   test("8. 재분석 후 재확인 badge가 뜬다", async ({ page, request }) => {
-    const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
+    const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다. 세린은 안으로 들어갔다. 세린은 기록을 읽었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("button", { name: /현재 버전 분석/ }).click();
-    await expect(page.getByText(/새로 찾은 설정|재확인/)).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /이 회차에서 설정 찾기|현재 버전 분석/ }).click();
+    await expect(page.getByRole("button", { name: /새로 찾은 설정/ })).toBeVisible({ timeout: 20_000 });
   });
 
   test("9. citation 클릭이 가능하다", async ({ page, request }) => {
@@ -101,7 +101,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}내려받기.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("button", { name: "작품 메뉴" }).click();
-    await page.getByRole("button", { name: "제출 자료" }).click();
+    await page.getByRole("button", { name: "투고 자료 만들기" }).click();
     const wizard = page.getByTestId("export-wizard");
     await expect(wizard).toBeVisible();
     await wizard.getByRole("button", { name: "다음" }).click();
@@ -126,8 +126,8 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await page.setViewportSize({ width: 1024, height: 1366 });
     const created = await createProjectViaApi(request, `${FIXTURE}태블릿.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "설정" }).click();
-    await expect(page.getByRole("tab", { name: "설정" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "설정", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "설정", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 
   test("13. dialog focus trap", async ({ page, request }) => {
