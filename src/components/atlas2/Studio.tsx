@@ -23,6 +23,8 @@ import { ThemeToggle } from "./ThemeToggle";
 import { Dock, DockTabs, ExportDialog, SourcesDialog } from "./Dock";
 import { InboxOverlay } from "./InboxOverlay";
 import { ManuscriptEditor, type LiveDraft } from "./ManuscriptEditor";
+import { MembersDialog } from "./MembersDialog";
+import { ActivityDialog } from "./ActivityDialog";
 import { useAtlasSession } from "./useAtlasSession";
 
 export function Studio() {
@@ -46,6 +48,8 @@ export function Studio() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [highlightExcerpt, setHighlightExcerpt] = useState<string | null>(null);
   const [highlightHint, setHighlightHint] = useState<{ start?: number; end?: number; chapterId?: string } | null>(null);
   const [theme, setTheme] = useState<StudioTheme>("light");
@@ -337,7 +341,8 @@ export function Studio() {
         <div className="studio-popover work-menu" role="menu">
           <button onClick={() => { setSourcesOpen(true); setWorkMenu(false); }}>{FE15.addNote}</button>
           <button onClick={() => { setExportOpen(true); setWorkMenu(false); }}>{FE15.submissionPack}</button>
-          <button disabled title="준비 중">{FE15.membersSoon} · 준비 중</button>
+          <button onClick={() => { setMembersOpen(true); setWorkMenu(false); }}>{FE15.membersSoon}</button>
+          <button onClick={() => { setActivityOpen(true); setWorkMenu(false); }}>{FE15.activity}</button>
           <button onClick={() => { setTrashOpen(true); setWorkMenu(false); }}>{FE15.trash}</button>
           <button onClick={() => applyTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "어두운 화면" : "밝은 화면"}</button>
           <button onClick={goProjects}>다른 작품</button>
@@ -435,6 +440,8 @@ export function Studio() {
         />
       )}
       {exportOpen && <ExportDialog project={project} flash={flash} onClose={() => setExportOpen(false)} />}
+      {membersOpen && <MembersDialog projectId={project.id} flash={flash} onClose={() => setMembersOpen(false)} />}
+      {activityOpen && <ActivityDialog projectId={project.id} flash={flash} onClose={() => setActivityOpen(false)} />}
       {trashOpen && (
         <div className="studio-dialog" role="dialog" aria-labelledby="trash-title">
           <div className="studio-dialog-card">

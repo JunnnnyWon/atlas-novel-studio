@@ -3,9 +3,18 @@
 // blanks all Hangul (audit finding B1). DOCX carries UTF-8 text and lets Word
 // supply a CJK font; writers can print-to-PDF from there if they need a PDF.
 
+import {
+  PRESET_SUBTITLE,
+  resolveExportInclude,
+  type ExportInclude,
+  type ExportPreset,
+} from "./export-presets";
 import { approvedCanon } from "./types";
 import type { CanonKind, Project } from "./types";
 import { visibleChapters } from "./source-lifecycle";
+
+export type { ExportInclude, ExportPreset } from "./export-presets";
+export { PRESET_INCLUDE, PRESET_LABEL, resolveExportInclude } from "./export-presets";
 
 export type ExportSection = { heading: string; body: string };
 export type ExportContract = { title: string; subtitle: string; sections: ExportSection[] };
@@ -19,11 +28,21 @@ function bullet(lines: string[]): string {
 }
 
 export type ExportOptions = {
+  preset?: ExportPreset;
+  include?: Partial<ExportInclude>;
   manuscripts?: boolean;
   chapterIds?: string[];
+  firstN?: number;
   includeUnverifiedCanon?: boolean;
   jsonBackup?: boolean;
 };
+
+export function resolveExportChapterIds(project: Project, options: Pick<ExportOptions, "chapterIds" | "firstN"> = {}) {
+  const live = visibleChapters(project);
+  if (options.firstN && options.firstN > 0) return live.slice(0, options.firstN).map((chapter) => chapter.id);
+  if (options.chapterIds?.length) return options.chapterIds;
+  return live.map((chapter) => chapter.id);
+}
 
 export function chaptersForExport(project: Project, chapterIds?: string[]) {
   const live = visibleChapters(project);
@@ -39,11 +58,14 @@ export function unverifiedCanonCount(project: Project) {
 }
 
 export function buildContract(project: Project, selectedDraft?: string, options: ExportOptions = {}): ExportContract {
+  const include = resolveExportInclude(options.preset, options.include, options.manuscripts);
+  const chapterIds = resolveExportChapterIds(project, options);
   const characters = canonOf(project, "character");
   const settings = canonOf(project, "setting");
   const relationships = canonOf(project, "relationship");
   const foreshadow = canonOf(project, "foreshadowing");
   const events = canonOf(project, "event");
+  const knowledge = canonOf(project, "knowledge");
 
   const characterLines = characters.length
     ? characters.map((c) => `**${c.title}** — ${c.statement}`)
@@ -51,25 +73,41 @@ export function buildContract(project: Project, selectedDraft?: string, options:
 
   const episodeLines = project.episodeSeeds.length
     ? project.episodeSeeds.map((e) => `${e.no}화 · ${e.title} — ${e.beat}`)
-    : chaptersForExport(project, options.chapterIds)
+    : chaptersForExport(project, chapterIds)
       .map((chapter) => `${chapter.title} — ${(chapter.content || "").trim().length.toLocaleString("ko-KR")}자`);
 
-  const sections: ExportSection[] = [
-    { heading: "로그라인", body: project.logline || "_(미작성)_" },
-    { heading: "전제", body: project.premise || "_(미작성)_" },
-    { heading: "장르 · 톤", body: `${project.genre}${project.toneTags.length ? ` · ${project.toneTags.join(", ")}` : ""}` },
-    { heading: "등장인물", body: bullet(characterLines) },
-    { heading: "핵심 설정", body: bullet(settings.map((c) => `${c.title} — ${c.statement}`)) },
-    { heading: "주요 사건", body: bullet(events.map((c) => c.statement)) },
-    { heading: "관계선", body: bullet(relationships.map((c) => c.statement)) },
-    { heading: "복선 원장", body: bullet(foreshadow.map((c) => c.statement)) },
-    { heading: "회차 개요", body: bullet(episodeLines) },
-  ];
+  const sections: ExportSection[] = [];
+  if (include.overview) {
+    sections.push(
+      { heading: "로그라인", body: project.logline || "_(미작성)_" },
+      { heading: "전제", body: project.premise || "_(미작성)_" },
+      { heading: "장르 · 톤", body: `${project.genre}${project.toneTags.length ? ` · ${project.toneTags.join(", ")}` : ""}` },
+    );
+  }
+  if (include.characters) {
+    sections.push({ heading: "등장인물", body: bullet(characterLines) });
+  }
+  if (include.canon) {
+    sections.push(
+      { heading: "핵심 설정", body: bullet(settings.map((c) => `${c.title} — ${c.statement}`)) },
+      { heading: "주요 사건", body: bullet(events.map((c) => c.statement)) },
+      { heading: "관계선", body: bullet(relationships.map((c) => c.statement)) },
+    );
+    if (knowledge.length) {
+      sections.push({ heading: "지식 상태", body: bullet(knowledge.map((c) => `${c.title} — ${c.statement}`)) });
+    }
+  }
+  if (include.foreshadowing) {
+    sections.push({ heading: "복선 원장", body: bullet(foreshadow.map((c) => c.statement)) });
+  }
+  if (include.chapterSummaries) {
+    sections.push({ heading: "회차 개요", body: bullet(episodeLines) });
+  }
   if (selectedDraft && selectedDraft.trim()) {
     sections.push({ heading: "샘플 원고", body: selectedDraft.trim() });
   }
-  if (options.manuscripts) {
-    for (const chapter of chaptersForExport(project, options.chapterIds)) {
+  if (include.manuscripts) {
+    for (const chapter of chaptersForExport(project, chapterIds)) {
       sections.push({ heading: chapter.title, body: chapter.content || "_(빈 회차)_" });
     }
   }
@@ -78,9 +116,10 @@ export function buildContract(project: Project, selectedDraft?: string, options:
     body: `승인 canon ${approvedCanon(project).length}건 · 자료 ${project.sources.length}건 기준으로 조립됨. 승인되지 않은 후보는 제외되었습니다.`,
   });
 
+  const pack = options.preset ? PRESET_SUBTITLE[options.preset] : "제출 패키지";
   return {
     title: project.title || "무제 작품",
-    subtitle: `제출 패키지 · ${project.genre}`,
+    subtitle: `${pack} · ${project.genre}`,
     sections,
   };
 }
@@ -217,7 +256,15 @@ export function renderDocx(contract: ExportContract): Buffer {
 
 export function buildJsonBackup(project: Project) {
   return {
+    schema: "atlas2-backup-v1",
     title: project.title,
+    genre: project.genre,
+    logline: project.logline,
+    premise: project.premise,
+    toneTags: project.toneTags,
+    characters: project.characters,
+    episodeSeeds: project.episodeSeeds,
+    styleGuide: project.styleGuide || [],
     manuscripts: visibleChapters(project).map((chapter) => ({
       id: chapter.id,
       title: chapter.title,

@@ -40,6 +40,8 @@ export function ProjectManager({
   onStart,
   onStartFromManuscript,
   onStartFromBatch,
+  onRestoreFromBackup,
+  onOverwriteFromBackup,
   sessionUser,
   loadState = "ready",
   onRetryProjects,
@@ -55,6 +57,8 @@ export function ProjectManager({
   onStart: (topic: string) => void;
   onStartFromManuscript: (input: { title: string; chapterTitle: string; content?: string; file?: File }) => void;
   onStartFromBatch: (title: string, files: File[], onProgress: (done: number, total: number) => void) => Promise<void>;
+  onRestoreFromBackup: (backup: unknown) => void;
+  onOverwriteFromBackup: (id: string, backup: unknown) => void;
   sessionUser: { email: string | null; displayName: string | null } | null;
   loadState?: ProjectsLoadState;
   onRetryProjects?: () => void;
@@ -226,7 +230,31 @@ export function ProjectManager({
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => onContinue(project)}>{FE15.continueWriting}</button>
                     <button type="button" className="btn btn-sm" onClick={() => onOpen(project.id)}>{FE15.manageWork}</button>
                     {(!project.role || project.role === "owner") && (
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmArchive(project)} disabled={!!busy}>{FE15.archive}</button>
+                      <>
+                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmArchive(project)} disabled={!!busy}>{FE15.archive}</button>
+                        <label className="btn btn-sm btn-ghost">
+                          JSON으로 덮어쓰기
+                          <input
+                            type="file"
+                            accept="application/json,.json"
+                            hidden
+                            aria-label={`${project.title} JSON 덮어쓰기`}
+                            onChange={(event) => {
+                              const file = event.target.files?.[0];
+                              event.target.value = "";
+                              if (!file) return;
+                              if (!window.confirm(`"${project.title}" 작품을 이 JSON 백업으로 덮어쓸까요? 현재 원고는 백업 내용으로 바뀝니다.`)) return;
+                              void file.text().then((text) => {
+                                try {
+                                  onOverwriteFromBackup(project.id, JSON.parse(text));
+                                } catch {
+                                  window.alert("JSON 파일을 읽지 못했습니다.");
+                                }
+                              });
+                            }}
+                          />
+                        </label>
+                      </>
                     )}
                   </div>
                 </article>
@@ -349,6 +377,33 @@ export function ProjectManager({
               </div>
             </div>
           )}
+        </section>
+
+        <section className="project-new" aria-labelledby="backup-heading">
+          <h2 id="backup-heading" className="lbl">JSON 백업으로 열기</h2>
+          <p className="empty-note">다른 기기에서 받은 백업으로 새 작품을 만듭니다. 인증 정보가 들어 있는 파일은 거부합니다.</p>
+          <label className="btn">
+            JSON 올리기
+            <input
+              type="file"
+              accept="application/json,.json"
+              hidden
+              data-testid="backup-upload"
+              aria-label="JSON 백업 올리기"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void file.text().then((text) => {
+                  try {
+                    onRestoreFromBackup(JSON.parse(text));
+                  } catch {
+                    window.alert("JSON 파일을 읽지 못했습니다.");
+                  }
+                });
+              }}
+            />
+          </label>
         </section>
       </div>
 

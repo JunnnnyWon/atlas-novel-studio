@@ -133,6 +133,34 @@ export default function ProjectsWorkspace() {
     }
   }, [flash, refreshArchived, refreshRecents]);
 
+  const restoreFromBackup = useCallback(async (backup: unknown) => {
+    setBusy("백업 여는 중");
+    try {
+      const res = await client.startFromBackup(backup);
+      await refreshRecents();
+      flash("백업으로 작품을 만들었습니다.");
+      enterStudio(res.project);
+    } catch (e) {
+      flash((e as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  }, [enterStudio, flash, refreshRecents]);
+
+  const overwriteFromBackup = useCallback(async (id: string, backup: unknown) => {
+    setBusy("백업 덮어쓰는 중");
+    try {
+      await client.overwriteFromBackup(id, backup);
+      await refreshRecents();
+      flash("작품을 백업으로 덮어썼습니다.");
+      openProject(id);
+    } catch (e) {
+      flash((e as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  }, [flash, openProject, refreshRecents]);
+
   if (session.authMode === "loading") {
     return <div className="home" data-testid="auth-loading" />;
   }
@@ -159,6 +187,8 @@ export default function ProjectsWorkspace() {
         onStart={start}
         onStartFromManuscript={startFromManuscript}
         onStartFromBatch={startFromBatch}
+        onRestoreFromBackup={(backup) => void restoreFromBackup(backup)}
+        onOverwriteFromBackup={(id, backup) => void overwriteFromBackup(id, backup)}
         sessionUser={session.sessionUser}
         loadState={session.projectsState}
         onRetryProjects={() => void session.refreshRecents()}

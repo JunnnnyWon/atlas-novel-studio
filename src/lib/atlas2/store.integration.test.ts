@@ -21,7 +21,7 @@ run("Atlas2 PostgreSQL project isolation", () => {
     process.env.DATABASE_URL = databaseUrl;
     const { Pool } = await import("pg");
     const pool = new Pool({ connectionString: databaseUrl });
-    await pool.query("TRUNCATE atlas_project_invitations, atlas_manuscript_revisions, atlas_manuscript_chapters, atlas2_project_memberships, atlas_projects, atlas_users CASCADE");
+    await pool.query("TRUNCATE atlas2_audit_events, atlas2_manuscript_notes, atlas_project_invitations, atlas_manuscript_revisions, atlas_manuscript_chapters, atlas2_project_memberships, atlas_projects, atlas_users CASCADE");
     await pool.end();
   });
 

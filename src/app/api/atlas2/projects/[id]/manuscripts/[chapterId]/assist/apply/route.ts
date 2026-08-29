@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { ASSIST_STALE_MESSAGE, validateAssistApply } from "@/lib/atlas2/assist-apply";
 import { deleteAssistSnapshot, getAssistSnapshot } from "@/lib/atlas2/assist-store";
+import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import type { ManuscriptRichContent } from "@/lib/atlas2/types";
@@ -56,6 +57,13 @@ export async function POST(
   if (!result.ok) return NextResponse.json({ error: ASSIST_STALE_MESSAGE }, { status: 409 });
   await saveProject(project, auth.actor.userId);
   await deleteAssistSnapshot(snapshot.suggestionId);
+  await recordAuditEvent({
+    projectId: id,
+    actorId: auth.actor.userId,
+    action: "assist.apply",
+    chapterId,
+    rangeHash: snapshot.selectedTextHash,
+  });
   return NextResponse.json({
     chapter: { id: result.chapter.id, version: result.chapter.version, updatedAt: result.chapter.updatedAt },
     serverVersion: result.chapter.version,

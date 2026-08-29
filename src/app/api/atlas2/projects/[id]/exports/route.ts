@@ -6,9 +6,11 @@ import {
   buildJsonBackup,
   renderDocx,
   renderMarkdown,
+  resolveExportChapterIds,
   unverifiedCanonCount,
   type ExportOptions,
 } from "@/lib/atlas2/export";
+import { isExportPreset, resolveExportInclude, type ExportInclude } from "@/lib/atlas2/export-presets";
 import { getProject } from "@/lib/atlas2/store";
 
 export const runtime = "nodejs";
@@ -30,14 +32,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!auth.ok) return auth.response;
   const project = await getProject(id);
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
-  let body: ExportOptions & { format?: "md" | "docx" | "json"; includeUnverifiedCanon?: boolean };
+  let body: ExportOptions & {
+    format?: "md" | "docx" | "json";
+    includeUnverifiedCanon?: boolean;
+    include?: Partial<ExportInclude>;
+    firstN?: number;
+  };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "본문(JSON)을 읽지 못했습니다." }, { status: 400 });
   }
+  const preset = isExportPreset(body.preset) ? body.preset : undefined;
   const unverified = unverifiedCanonCount(project);
-  if (unverified > 0 && body.includeUnverifiedCanon === undefined) {
+  const isBackup = preset === "backup" || body.format === "json" || body.jsonBackup;
+  if (unverified > 0 && body.includeUnverifiedCanon === undefined && !isBackup) {
     return NextResponse.json({
       warning: "needs_revalidation",
       unverifiedCount: unverified,
@@ -45,12 +54,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }, { status: 409 });
   }
   const options: ExportOptions = {
-    manuscripts: body.manuscripts !== false,
-    chapterIds: body.chapterIds,
-    includeUnverifiedCanon: Boolean(body.includeUnverifiedCanon),
+    preset,
+    include: resolveExportInclude(preset, body.include, body.manuscripts),
+    manuscripts: body.manuscripts,
+    chapterIds: resolveExportChapterIds(project, { chapterIds: body.chapterIds, firstN: body.firstN }),
+    firstN: body.firstN,
+    includeUnverifiedCanon: Boolean(body.includeUnverifiedCanon) || isBackup,
+    jsonBackup: isBackup,
   };
-  const format = body.format || "docx";
-  if (format === "json" || body.jsonBackup) {
+  const format = isBackup ? "json" : (body.format || "docx");
+  if (format === "json") {
     return NextResponse.json(buildJsonBackup(project), {
       headers: { "Content-Disposition": disposition(project.title, "json") },
     });

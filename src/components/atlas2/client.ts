@@ -521,7 +521,23 @@ export const client = {
 
   createExport: async (
     id: string,
-    body: { format: "md" | "docx" | "json"; manuscripts?: boolean; chapterIds?: string[]; includeUnverifiedCanon?: boolean; jsonBackup?: boolean },
+    body: {
+      format: "md" | "docx" | "json";
+      preset?: "contest" | "cp-review" | "serial-proposal" | "backup";
+      include?: {
+        overview?: boolean;
+        characters?: boolean;
+        canon?: boolean;
+        foreshadowing?: boolean;
+        chapterSummaries?: boolean;
+        manuscripts?: boolean;
+      };
+      manuscripts?: boolean;
+      chapterIds?: string[];
+      firstN?: number;
+      includeUnverifiedCanon?: boolean;
+      jsonBackup?: boolean;
+    },
   ) => {
     const res = await fetch(`${BASE}/projects/${id}/exports`, authenticated(jsonFetchInit({
       method: "POST",
@@ -546,6 +562,89 @@ export const client = {
     link.remove();
     URL.revokeObjectURL(blobUrl);
   },
+
+  startFromBackup: (backup: unknown) =>
+    jsonFetch<{ project: Project }>(`${BASE}/projects/from-backup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(backup),
+    }),
+
+  overwriteFromBackup: (id: string, backup: unknown) =>
+    jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/from-backup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backup, confirm: true }),
+    }),
+
+  listMembers: (id: string) =>
+    jsonFetch<{
+      members: Array<{ id: string; email: string | null; displayName: string | null; role: "viewer" | "writer" | "owner" }>;
+      role: "viewer" | "writer" | "owner";
+      membershipsEnabled: boolean;
+    }>(`${BASE}/projects/${id}/members`),
+
+  inviteMember: (id: string, email: string, role: "viewer" | "writer") =>
+    jsonFetch<{ invitation: { id: string; email: string; role: string } }>(`${BASE}/projects/${id}/members`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, role }),
+    }),
+
+  updateMemberRole: (id: string, userId: string, role: "viewer" | "writer" | "owner") =>
+    jsonFetch<{ membership: { userId: string; role: string } }>(`${BASE}/projects/${id}/members/${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    }),
+
+  removeMember: (id: string, userId: string) =>
+    jsonFetch<{ ok: true }>(`${BASE}/projects/${id}/members/${userId}`, { method: "DELETE" }),
+
+  listNotes: (id: string, chapterId?: string) =>
+    jsonFetch<{ notes: Array<{
+      id: string;
+      chapterId: string;
+      start: number;
+      end: number;
+      kind: "comment" | "suggestion";
+      body: string;
+      status: "open" | "accepted" | "dismissed";
+      authorId: string;
+      selectedText: string;
+      createdAt: number;
+    }> }>(`${BASE}/projects/${id}/notes${chapterId ? `?chapterId=${encodeURIComponent(chapterId)}` : ""}`),
+
+  createNote: (id: string, input: { chapterId: string; start: number; end: number; kind: "comment" | "suggestion"; body: string }) =>
+    jsonFetch<{ note: { id: string } }>(`${BASE}/projects/${id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+
+  acceptNote: (id: string, noteId: string) =>
+    jsonFetch<{ ok: true; chapter: { id: string; version: number; updatedAt: number } }>(
+      `${BASE}/projects/${id}/notes/${noteId}`,
+      { method: "POST" },
+    ),
+
+  dismissNote: (id: string, noteId: string) =>
+    jsonFetch<{ note: { id: string; status: string } }>(`${BASE}/projects/${id}/notes/${noteId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "dismissed" }),
+    }),
+
+  listAudit: (id: string) =>
+    jsonFetch<{ events: Array<{
+      id: string;
+      actorId: string;
+      action: string;
+      candidateId?: string;
+      chapterId?: string;
+      rangeHash?: string;
+      createdAt: number;
+    }> }>(`${BASE}/projects/${id}/audit`),
 
   downloadExport,
 };

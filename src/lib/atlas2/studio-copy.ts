@@ -31,6 +31,8 @@ export const FE15 = {
   submissionPack: "투고 자료 만들기",
   ruleBased: "규칙 기반 분석",
   membersSoon: "멤버 및 권한",
+  activity: "활동",
+  comment: "댓글",
   trash: "휴지통",
 } as const;
 

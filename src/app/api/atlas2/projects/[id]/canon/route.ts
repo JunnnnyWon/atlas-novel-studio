@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import type { CanonCandidate, CanonKind } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { listCanonPage } from "@/lib/atlas2/project-pages";
 import { parseOptionalOrder } from "@/lib/atlas2/temporal-canon";
 import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
@@ -137,5 +138,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   candidate.updatedAt = now;
 
   const savedAfter = await saveProject(project, auth.actor.userId);
+  if (body.action === "approve" || body.action === "reject" || body.action === "retire") {
+    await recordAuditEvent({
+      projectId: id,
+      actorId: auth.actor.userId,
+      action: body.action === "approve" ? "canon.approve" : body.action === "reject" ? "canon.reject" : "canon.retire",
+      candidateId: candidate.id,
+    });
+  }
   return NextResponse.json({ project: stripManuscriptBodies(savedAfter), candidate });
 }
