@@ -33,3 +33,20 @@ export async function openStudio(page: Page, projectId: string, chapterId?: stri
   await page.goto(chapterId ? `/w/${projectId}/${chapterId}` : `/w/${projectId}`);
   await expect(page.locator("#manuscript-editor")).toBeVisible({ timeout: 20_000 });
 }
+
+/** Linux CI does not always turn Meta/Control+A into a ProseMirror selection. */
+export async function selectAllManuscript(page: Page) {
+  const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
+  await editor.waitFor({ state: "visible" });
+  await editor.click();
+  await page.evaluate(() => window.dispatchEvent(new Event("atlas:select-all")));
+  const polish = page.getByRole("button", { name: "문장 다듬기" });
+  try {
+    await expect(polish).toBeEnabled({ timeout: 2_000 });
+    return;
+  } catch {
+    await editor.press("Control+A");
+    await editor.click({ clickCount: 3 });
+  }
+  await expect(polish).toBeEnabled({ timeout: 8_000 });
+}
