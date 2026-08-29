@@ -12,6 +12,13 @@ import { approvedCanonAt } from "@/lib/atlas2/temporal-canon";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
 import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
+import {
+  INCLUDE_LABEL,
+  PRESET_INCLUDE,
+  PRESET_LABEL,
+  type ExportInclude,
+  type ExportPreset,
+} from "@/lib/atlas2/export-presets";
 import type { CanonKind, ContextAnswer, ContextCitation, DraftReview, ReviewJob } from "@/lib/atlas2/types";
 import { CANON_KIND_LABEL, REVIEW_CATEGORY_LABEL } from "@/lib/atlas2/types";
 import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
@@ -766,20 +773,36 @@ export function ExportDialog({ project, flash, onClose }: {
   const chapters = visibleChapters(project);
   const unverified = project.candidates.filter((c) => c.status === "needs_revalidation" || c.status === "pending").length;
   const [step, setStep] = useState(0);
-  const [purpose, setPurpose] = useState<"submit" | "backup">("submit");
+  const [purpose, setPurpose] = useState<ExportPreset>("contest");
+  const [chapterMode, setChapterMode] = useState<"all" | "firstN" | "pick">("all");
+  const [firstN, setFirstN] = useState(3);
   const [selected, setSelected] = useState<string[]>(chapters.map((chapter) => chapter.id));
+  const [include, setInclude] = useState<ExportInclude>(PRESET_INCLUDE.contest);
   const [includeUnverified, setIncludeUnverified] = useState(false);
   const [busy, setBusy] = useState(false);
+  const choosePurpose = (preset: ExportPreset) => {
+    setPurpose(preset);
+    setInclude(PRESET_INCLUDE[preset]);
+    if (preset === "backup") setIncludeUnverified(true);
+  };
+  const chosenIds = chapterMode === "all"
+    ? chapters.map((chapter) => chapter.id)
+    : chapterMode === "firstN"
+      ? chapters.slice(0, Math.max(1, firstN)).map((chapter) => chapter.id)
+      : selected;
   const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : current.concat(id));
   const download = async (format: "docx" | "md" | "json") => {
     setBusy(true);
     try {
       await client.createExport(project.id, {
-        format,
-        manuscripts: true,
-        chapterIds: selected,
+        format: purpose === "backup" ? "json" : format,
+        preset: purpose,
+        include,
+        manuscripts: include.manuscripts,
+        chapterIds: chosenIds,
+        firstN: chapterMode === "firstN" ? firstN : undefined,
         includeUnverifiedCanon: includeUnverified,
-        jsonBackup: format === "json" || purpose === "backup",
+        jsonBackup: purpose === "backup" || format === "json",
       });
       flash("내려받기를 시작했습니다.");
     } catch (error) {
@@ -804,14 +827,33 @@ export function ExportDialog({ project, flash, onClose }: {
         </div>
         <p className="dock-note">{steps[step]} · {step + 1}/{steps.length}</p>
         {step === 0 && (
-          <div className="panel panel-v2">
-            <button className={`btn ${purpose === "submit" ? "btn-primary" : ""}`} onClick={() => setPurpose("submit")}>투고·제출</button>
-            <button className={`btn ${purpose === "backup" ? "btn-primary" : ""}`} onClick={() => setPurpose("backup")}>백업</button>
+          <div className="panel panel-v2" data-testid="export-purpose">
+            {(Object.keys(PRESET_LABEL) as ExportPreset[]).map((preset) => (
+              <button
+                key={preset}
+                className={`btn ${purpose === preset ? "btn-primary" : ""}`}
+                onClick={() => choosePurpose(preset)}
+              >
+                {PRESET_LABEL[preset]}
+              </button>
+            ))}
           </div>
         )}
         {step === 1 && (
           <div className="panel panel-v2">
-            {chapters.map((chapter) => (
+            <div className="segmented-control" aria-label="회차 범위">
+              <button type="button" aria-pressed={chapterMode === "all"} onClick={() => setChapterMode("all")}>전체</button>
+              <button type="button" aria-pressed={chapterMode === "firstN"} onClick={() => setChapterMode("firstN")}>첫 N화</button>
+              <button type="button" aria-pressed={chapterMode === "pick"} onClick={() => setChapterMode("pick")}>직접 선택</button>
+            </div>
+            {chapterMode === "firstN" && (
+              <label className="label">
+                첫
+                <input className="field" type="number" min={1} max={chapters.length} value={firstN} onChange={(event) => setFirstN(Number(event.target.value) || 1)} aria-label="첫 회차 수" />
+                화
+              </label>
+            )}
+            {chapterMode === "pick" && chapters.map((chapter) => (
               <label key={chapter.id} className="export-chapter">
                 <input type="checkbox" checked={selected.includes(chapter.id)} onChange={() => toggle(chapter.id)} />
                 {chapter.title}
@@ -821,7 +863,12 @@ export function ExportDialog({ project, flash, onClose }: {
         )}
         {step === 2 && (
           <div className="panel panel-v2">
-            <p>선택한 회차 원문을 포함합니다.</p>
+            {(Object.keys(INCLUDE_LABEL) as (keyof ExportInclude)[]).map((key) => (
+              <label key={key} className="export-chapter">
+                <input type="checkbox" checked={include[key]} onChange={(event) => setInclude((current) => ({ ...current, [key]: event.target.checked }))} />
+                {INCLUDE_LABEL[key]}
+              </label>
+            ))}
             {unverified > 0 && (
               <label className="export-chapter">
                 <input type="checkbox" checked={includeUnverified} onChange={(event) => setIncludeUnverified(event.target.checked)} />
@@ -832,14 +879,14 @@ export function ExportDialog({ project, flash, onClose }: {
         )}
         {step === 3 && (
           <div className="panel panel-v2">
-            <p>{selected.length}개 회차 · {purpose === "backup" ? "JSON 백업" : "제출 패키지"}</p>
-            <ul>{chapters.filter((chapter) => selected.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {(typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0).toLocaleString("ko-KR")}자</li>)}</ul>
+            <p>{chosenIds.length}개 회차 · {PRESET_LABEL[purpose]}</p>
+            <ul>{chapters.filter((chapter) => chosenIds.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {(typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0).toLocaleString("ko-KR")}자</li>)}</ul>
           </div>
         )}
         {step === 4 && (
           <div className="btn-row">
-            <button className="btn btn-primary" disabled={busy || selected.length === 0} onClick={() => void download(purpose === "backup" ? "json" : "docx")}>워드/JSON 내려받기</button>
-            {purpose === "submit" && <button className="btn" disabled={busy} onClick={() => void download("md")}>마크다운</button>}
+            <button className="btn btn-primary" disabled={busy || chosenIds.length === 0} onClick={() => void download(purpose === "backup" ? "json" : "docx")}>워드/JSON 내려받기</button>
+            {purpose !== "backup" && <button className="btn" disabled={busy} onClick={() => void download("md")}>마크다운</button>}
           </div>
         )}
         <div className="btn-row">

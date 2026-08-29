@@ -41,6 +41,7 @@ import {
   putLocalChapterSnapshot,
 } from "@/lib/atlas2/local-recovery";
 import { ConflictDialog, type ConflictSides } from "./ConflictDialog";
+import { ManuscriptNotes } from "./ManuscriptNotes";
 import { FE15 } from "@/lib/atlas2/studio-copy";
 import { inlineDiff, characterDelta } from "@/lib/atlas2/inline-diff";
 import { locateExcerpt } from "@/lib/atlas2/excerpt-locate";
@@ -1093,6 +1094,7 @@ export function ManuscriptEditor({
                     {assistBusy === action.key ? <span className="spinner" /> : action.label}
                   </button>
                 ))}
+                <button type="button" className="btn btn-sm" data-testid="note-from-selection" disabled={!selection} onClick={() => document.getElementById("manuscript-note-body")?.focus()}>{FE15.comment}</button>
               </div>
               <div className="btn-row" aria-label="검사">
                 {ASSIST_CHECK.map((action) => (
@@ -1103,6 +1105,12 @@ export function ManuscriptEditor({
               </div>
             </div>
           </div>}
+          {readOnly && selection && (
+            <div className="selection-tools">
+              <span>{selection.text.length.toLocaleString()}자 선택됨</span>
+              <button type="button" className="btn btn-sm" data-testid="note-from-selection" onClick={() => document.getElementById("manuscript-note-body")?.focus()}>{FE15.comment}</button>
+            </div>
+          )}
           {!readOnly && assist && (
             <div className="assist-panel panel-v2">
               <div className="panel-title panel-title-v2"><h2>{ASSIST_ACTIONS.find((action) => action.key === assist.action)?.label || "편집 의견"}</h2><ProviderTag fallback={assist.provider === "local"} /></div>
@@ -1155,6 +1163,18 @@ export function ManuscriptEditor({
                 되돌리기
               </button>
             </div>
+          )}
+          {active && (
+            <ManuscriptNotes
+              projectId={project.id}
+              chapterId={active.id}
+              selection={selection ? { start: selection.start, end: selection.end, text: selection.text } : null}
+              canAccept={!readOnly}
+              flash={flash}
+              onAccepted={() => {
+                void client.getChapter(project.id, active.id).then((response) => loadChapter(response.chapter));
+              }}
+            />
           )}
           {!readOnly && <div className="writing-footer">
             <div className="revision-controls">

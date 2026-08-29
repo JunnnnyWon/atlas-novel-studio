@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { createProjectViaApi, openStudio, unlock } from "./helpers";
+import { createProjectViaApi, openStudio, settleProjectsPage, unlock, waitForFonts } from "./helpers";
 
 const viewports = [
   { name: "390", width: 390, height: 844 },
@@ -8,15 +8,19 @@ const viewports = [
   { name: "1440", width: 1440, height: 900 },
 ] as const;
 
+const screenshotOptions = {
+  fullPage: false,
+  maxDiffPixelRatio: 0.03,
+  animations: "disabled" as const,
+};
+
 test.describe("visual regression", () => {
   for (const viewport of viewports) {
     test(`내 작품 ${viewport.name}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await unlock(page);
-      await expect(page.locator("body")).toHaveScreenshot(`projects-${viewport.name}.png`, {
-        maxDiffPixelRatio: 0.03,
-        animations: "disabled",
-      });
+      await settleProjectsPage(page);
+      await expect(page).toHaveScreenshot(`projects-${viewport.name}.png`, screenshotOptions);
     });
   }
 
@@ -24,9 +28,7 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await expect(page.locator("body")).toHaveScreenshot("manuscript-1440.png", {
-      maxDiffPixelRatio: 0.03,
-      animations: "disabled",
-    });
+    await waitForFonts(page);
+    await expect(page).toHaveScreenshot("manuscript-1440.png", screenshotOptions);
   });
 });
