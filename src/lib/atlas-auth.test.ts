@@ -36,6 +36,16 @@ describe("atlas beta access auth", () => {
     });
   });
 
+  it("accepts HttpOnly beta session cookies before bearer tokens", () => {
+    const result = authorizeAtlasRequest(
+      new Request("http://atlas.test/api/workspace", {
+        headers: { cookie: "atlas_beta_session=secret" }
+      }),
+      { ATLAS_BETA_ACCESS_TOKEN: "secret" }
+    );
+    expect(result).toMatchObject({ ok: true, mode: "beta-token", actor: "beta-user" });
+  });
+
   it("accepts authorization bearer tokens", () => {
     const result = authorizeAtlasRequest(
       new Request("http://atlas.test/api/workspace", {

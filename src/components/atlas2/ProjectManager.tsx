@@ -7,6 +7,7 @@ import { FileDropzone } from "./FileDropzone";
 import { ThemeToggle } from "./ThemeToggle";
 import { isManuscriptFilename, manuscriptFormatError } from "@/lib/atlas2/manuscript-formats";
 import type { ProjectSummary } from "@/lib/atlas2/types";
+import type { ProjectsLoadState } from "./useAtlasSession";
 
 const EXAMPLES = [
   "사라진 도시 기록을 복원하는 아카이브 프로젝트",
@@ -28,6 +29,8 @@ export function ProjectManager({
   onStartFromManuscript,
   onStartFromBatch,
   sessionUser,
+  loadState = "ready",
+  onRetryProjects,
 }: {
   projects: ProjectSummary[];
   busy: string | null;
@@ -38,6 +41,8 @@ export function ProjectManager({
   onStartFromManuscript: (input: { title: string; chapterTitle: string; content?: string; file?: File }) => void;
   onStartFromBatch: (title: string, files: File[], onProgress: (done: number, total: number) => void) => Promise<void>;
   sessionUser: { email: string | null; displayName: string | null } | null;
+  loadState?: ProjectsLoadState;
+  onRetryProjects?: () => void;
 }) {
   const [topic, setTopic] = useState("");
   const [entry, setEntry] = useState<"manuscript" | "idea">("manuscript");
@@ -157,8 +162,15 @@ export function ProjectManager({
 
         <section className="recent" aria-labelledby="projects-heading">
           <h2 id="projects-heading" className="lbl">내 작품</h2>
-          {projects.length === 0 ? (
-            <p className="empty-note">아직 작품이 없습니다. 아래에서 새 작품을 만드세요.</p>
+          {loadState === "loading" || loadState === "idle" ? (
+            <p className="empty-note" data-testid="projects-loading">작품 목록을 불러오는 중</p>
+          ) : loadState === "error" ? (
+            <p className="inline-error" role="alert" data-testid="projects-error">
+              작품 목록을 불러오지 못했습니다.
+              {onRetryProjects && <button className="btn btn-sm" onClick={onRetryProjects}>다시 시도</button>}
+            </p>
+          ) : loadState === "empty" || projects.length === 0 ? (
+            <p className="empty-note" data-testid="projects-empty">아직 작품이 없습니다. 아래에서 새 작품을 만드세요.</p>
           ) : (
             <div className="recent-grid">
               {projects.map((project) => (
@@ -220,8 +232,8 @@ export function ProjectManager({
                   <input className="field" value={manuscriptFiles.length > 1 ? `${manuscriptFiles.length}개 파일에서 각각 제안합니다` : chapterTitle} onChange={(e) => { chapterTitleTouched.current = true; setChapterTitle(e.target.value); }} placeholder="1화" readOnly={manuscriptFiles.length > 1} />
                 </div>
               </div>
-              <label className="label field-label-spaced">원고 붙여넣기</label>
-              <textarea className="field" value={manuscript} onChange={(e) => { setManuscript(e.target.value); setManuscriptFile(null); setManuscriptFiles([]); }} placeholder="이미 쓴 원고를 그대로 붙여넣으세요." />
+              <label className="label field-label-spaced" htmlFor="manuscript-paste">원고 붙여넣기</label>
+              <textarea id="manuscript-paste" className="field" value={manuscript} onChange={(e) => { setManuscript(e.target.value); setManuscriptFile(null); setManuscriptFiles([]); }} placeholder="이미 쓴 원고를 그대로 붙여넣으세요." aria-label="원고 붙여넣기" />
               <div className="input-divider"><span>또는 파일 가져오기</span></div>
               <FileDropzone
                 inputRef={manuscriptFileRef}

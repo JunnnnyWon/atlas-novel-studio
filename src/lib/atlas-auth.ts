@@ -113,15 +113,51 @@ function currentEnv(): AuthEnv {
   return typeof process === "undefined" ? {} : process.env;
 }
 
+export const ATLAS_BETA_SESSION_COOKIE = "atlas_beta_session";
+
+function cookieValue(request: Request, name: string) {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return match.slice(name.length + 1);
+  }
+}
+
 function configuredToken(env: AuthEnv) {
   const token = env.ATLAS_BETA_ACCESS_TOKEN?.trim();
   return token || undefined;
 }
 
 function providedToken(request: Request) {
+  const cookieToken = cookieValue(request, ATLAS_BETA_SESSION_COOKIE)?.trim();
+  if (cookieToken) return cookieToken;
   const authorization = request.headers.get("authorization")?.trim();
   const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   return bearer || request.headers.get("x-atlas-beta-key")?.trim() || undefined;
+}
+
+export function buildBetaSessionCookie(token: string, env: AuthEnv = currentEnv()) {
+  const secure = env.NODE_ENV === "production" || env.ATLAS_COOKIE_SECURE === "1";
+  const sameSite = env.ATLAS_BETA_COOKIE_SAMESITE === "strict" ? "Strict" : "Lax";
+  const parts = [
+    `${ATLAS_BETA_SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    `SameSite=${sameSite}`,
+    "Max-Age=2592000",
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function clearBetaSessionCookie() {
+  return `${ATLAS_BETA_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
 function providedUserToken(request: Request) {

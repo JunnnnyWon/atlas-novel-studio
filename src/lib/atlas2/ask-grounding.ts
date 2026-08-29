@@ -1,4 +1,5 @@
 import { isOverviewWritten } from "./overview-status";
+import { visibleChapters } from "./source-lifecycle";
 import type { SpanHit } from "./retrieval";
 import { buildSource, sourceOrdinalFromId } from "./spans";
 import type { Project, Source } from "./types";
@@ -53,7 +54,7 @@ function overviewSource(project: Project): Source | null {
 }
 
 function liveManuscriptSources(project: Project): Source[] {
-  return project.manuscripts.flatMap((chapter) => {
+  return visibleChapters(project).flatMap((chapter) => {
     if (chapter.content.trim().length < 10) return [];
     const id = liveManuscriptSourceId(chapter.id);
     const source = buildSource({
@@ -65,6 +66,9 @@ function liveManuscriptSources(project: Project): Source[] {
       createdAt: chapter.updatedAt || project.updatedAt,
     });
     source.manuscriptChapterId = chapter.id;
+    source.lineageKey = `chapter:${chapter.id}`;
+    source.state = "active";
+    source.manuscriptVersion = chapter.version;
     return [source];
   });
 }

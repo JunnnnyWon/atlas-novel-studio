@@ -100,8 +100,8 @@ describe("keepalive fetch plumbing", () => {
   it("sends updateChapter as a keepalive PATCH with the same JSON body", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(JSON.stringify({
-        project: { id: "p1" },
-        chapter: { id: "c1", version: 3 },
+        chapter: { id: "c1", version: 3, updatedAt: 3 },
+        serverVersion: 3,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -114,7 +114,7 @@ describe("keepalive fetch plumbing", () => {
       expect(init?.method).toBe("PATCH");
       expect(init?.keepalive).toBe(true);
       expect(init?.credentials).toBe("same-origin");
-      expect(init?.body).toBe(JSON.stringify(body));
+      expect(JSON.parse(String(init?.body))).toMatchObject(body);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -171,6 +171,9 @@ describe("P0a source guards", () => {
     expect(workspaceSource).toContain("useEditor");
     expect(workspaceSource).toContain("EditorContent");
     expect(workspaceSource).toContain("contentRich");
+    expect(workspaceSource).not.toContain("plain.split(query).join(replace)");
+    expect(workspaceSource).toContain("ChapterVersionConflictError");
+    expect(workspaceSource).toContain("충돌 해결 필요");
     expect(workspaceSource).toMatch(/const flushKeepalive[\s\S]*saveQueueRef\.current = task/);
     expect(clientSource).toContain("keepalive?: boolean");
     expect(clientSource).toContain("contentRich");

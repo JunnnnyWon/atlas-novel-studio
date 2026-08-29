@@ -28,7 +28,9 @@ import {
   reviewMessages,
 } from "./prompts";
 import { overviewContextBlock, seedAskSpans, withAskRetrievalSources } from "./ask-grounding";
+import { enforceGroundedAnswer } from "./citation-grounding";
 import { retrieveHybrid, type RetrievalMode } from "./retrieval";
+import { freshApprovedCanon } from "./source-lifecycle";
 import { newId } from "./store";
 import type {
   CanonCandidate,
@@ -358,6 +360,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
         confidence: clamp01(c.confidence, 0.7),
         confidenceSource: origin,
         evidence,
+        evidenceSourceIds: [source.id],
         status: "pending",
         origin,
         createdAt: now,
@@ -410,6 +413,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
 export type ContextRun = {
   answer: string;
   citations: ContextCitation[];
+  grounded: boolean;
   uncertainty?: string;
   provider: Provider;
   fallback: boolean;
@@ -426,10 +430,29 @@ export async function runContext(project: Project, question: string): Promise<Co
   const canonById = new Map(canonHits.map((h) => [h.canon.id, h.canon]));
   const spanById = new Map(spanHits.map((h) => [h.span.id, h.span]));
 
+  const wrap = (run: Omit<ContextRun, "grounded"> & { grounded?: boolean }): ContextRun => {
+    const enforced = enforceGroundedAnswer({
+      project: grounded,
+      overview,
+      answer: run.answer,
+      citations: run.citations,
+      uncertainty: run.uncertainty,
+    });
+    return { ...run, ...enforced };
+  };
   const fallback = (): ContextRun => {
     const f = contextFallback(canonHits, spanHits, overview);
-    return { ...f, provider: "local", fallback: true, retrievalMode: mode };
+    return wrap({ ...f, provider: "local", fallback: true, retrievalMode: mode });
   };
+  if (process.env.ATLAS2_E2E_STUB === "1") {
+    return wrap({
+      answer: overview || "테스트 답변",
+      citations: overview ? [{ ref: "개요", kind: "source", id: "overview", text: overview }] : [],
+      provider: "local",
+      fallback: true,
+      retrievalMode: mode,
+    });
+  }
   if (!hasLlmFor("context")) return fallback();
 
   const res = await callLlm(contextMessages(question, canonHits, spanHits, overview), {
@@ -463,14 +486,14 @@ export async function runContext(project: Project, question: string): Promise<Co
       if (span) citations.push({ ref: span.id, kind: "source", id: span.id, text: span.text });
     }
   }
-  return {
+  return wrap({
     answer: parsed.answer.trim(),
     citations,
     uncertainty: typeof parsed.uncertainty === "string" && parsed.uncertainty.trim() ? parsed.uncertainty.trim() : undefined,
     provider: chatProviderOf(res),
     fallback: false,
     retrievalMode: mode,
-  };
+  });
 }
 
 // --- Review ------------------------------------------------------------------
@@ -488,8 +511,16 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     return { ...f, provider: "local", fallback: true };
   };
   if (!hasLlmFor("review") || draft.trim().length < 10) return fallback();
+  if (process.env.ATLAS2_E2E_STUB === "1") {
+    return {
+      issues: [],
+      summary: "테스트 점검이 이 구간을 확인했습니다.",
+      provider: "local",
+      fallback: true,
+    };
+  }
 
-  const approvedIds = new Set(project.candidates.filter((c) => c.status === "approved").map((c) => c.id));
+  const approvedIds = new Set(freshApprovedCanon(project).map((c) => c.id));
   const res = await callLlm(reviewMessages(project, draftLabel, draft), {
     task: "review",
     json: true,
@@ -538,7 +569,7 @@ export async function runManuscriptAssist(input: {
   after: string;
 }): Promise<ManuscriptAssistResult> {
   const canonById = new Map(
-    input.project.candidates.filter((candidate) => candidate.status === "approved").map((candidate) => [candidate.id, candidate])
+    freshApprovedCanon(input.project).map((candidate) => [candidate.id, candidate])
   );
   const unavailable = (diagnosis: string): ManuscriptAssistResult => ({
     action: input.action,

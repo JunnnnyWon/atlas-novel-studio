@@ -1,6 +1,6 @@
 "use client";
 
-import { AccessGate, SessionGate } from "./AccessGate";
+import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import LandingV2 from "./LandingV2";
 import { useAtlasSession } from "./useAtlasSession";
 
@@ -11,8 +11,12 @@ export default function Workspace() {
     return <div className="home" />;
   }
 
+  if (session.authMode === "error") {
+    return <NetworkErrorGate onRetry={session.retryHealth} />;
+  }
+
   if (!session.canAccess) {
-    return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} />;
+    return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} error={session.betaError} />;
   }
 
   return <LandingV2 sessionUser={session.sessionUser} />;

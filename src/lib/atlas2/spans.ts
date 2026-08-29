@@ -73,11 +73,14 @@ export function buildSource(input: {
   createdAt: number;
 }): Source {
   const text = input.text.replace(/\r\n/g, "\n");
+  const lineageKey = input.kind === "manuscript" ? `upload:${input.id}` : `upload:${input.id}`;
   return {
     id: input.id,
+    lineageKey,
     label: input.label,
     kind: input.kind,
     text,
+    state: "active",
     createdAt: input.createdAt,
     spans: makeSpans(input.id, input.ordinal, text),
   };

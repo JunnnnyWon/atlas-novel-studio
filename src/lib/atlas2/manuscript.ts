@@ -1,3 +1,5 @@
+import { plainTextFromTipTapJson } from "./manuscript-plain";
+import { manuscriptChecksum } from "./checksum";
 import { newId } from "./store";
 import type {
   ManuscriptChapter,
@@ -17,8 +19,11 @@ export function appendManuscriptRevision(
   const revision: ManuscriptRevision = {
     id: newId("rev"),
     chapterId: chapter.id,
+    title: chapter.title,
     content: chapter.content,
+    contentRich: chapter.contentRich ?? null,
     version: chapter.version,
+    checksum: manuscriptChecksum(chapter.content, chapter.contentRich),
     createdAt: Date.now(),
     reason,
   };
@@ -31,8 +36,11 @@ export function appendManuscriptRevision(
   return revision;
 }
 
-export function findChapter(project: Project, chapterId: string): ManuscriptChapter | null {
-  return project.manuscripts.find((chapter) => chapter.id === chapterId) || null;
+export function findChapter(project: Project, chapterId: string, options?: { includeDeleted?: boolean }): ManuscriptChapter | null {
+  const chapter = project.manuscripts.find((item) => item.id === chapterId) || null;
+  if (!chapter) return null;
+  if (chapter.deletedAt && !options?.includeDeleted) return null;
+  return chapter;
 }
 
 export function updateChapter(input: {
@@ -43,7 +51,7 @@ export function updateChapter(input: {
   content?: string;
   contentRich?: ManuscriptRichContent | null;
   order?: number;
-  checkpoint?: "ai-apply" | "manual";
+  checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
 }): { ok: true; chapter: ManuscriptChapter } | { ok: false; reason: "not-found" | "version-conflict" } {
   const chapter = findChapter(input.project, input.chapterId);
   if (!chapter) return { ok: false, reason: "not-found" };
@@ -51,10 +59,17 @@ export function updateChapter(input: {
 
   if (input.checkpoint === "ai-apply") appendManuscriptRevision(input.project, chapter, "before-ai-apply");
   if (input.checkpoint === "manual") appendManuscriptRevision(input.project, chapter, "manual");
+  if (input.checkpoint === "autosave-checkpoint") appendManuscriptRevision(input.project, chapter, "autosave-checkpoint");
+  if (input.checkpoint === "conflict-recovery") appendManuscriptRevision(input.project, chapter, "conflict-recovery");
 
   if (typeof input.title === "string" && input.title.trim()) chapter.title = input.title.trim().slice(0, 120);
-  if (typeof input.content === "string") chapter.content = input.content;
-  if (input.contentRich !== undefined) chapter.contentRich = input.contentRich;
+  if (input.contentRich !== undefined) {
+    chapter.contentRich = input.contentRich;
+    const derived = input.contentRich ? plainTextFromTipTapJson(input.contentRich) : "";
+    chapter.content = derived || (typeof input.content === "string" ? input.content : chapter.content);
+  } else if (typeof input.content === "string") {
+    chapter.content = input.content;
+  }
   chapter.version += 1;
   chapter.updatedAt = Date.now();
 

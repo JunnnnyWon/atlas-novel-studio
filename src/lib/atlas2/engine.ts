@@ -4,6 +4,7 @@
 
 import { extractEntityName, isGenericCanonTitle } from "./canon-title";
 import { tokenize } from "./retrieval";
+import { freshApprovedCanon } from "./source-lifecycle";
 import type { CanonHit, SpanHit } from "./retrieval";
 import type {
   CanonCandidate,
@@ -273,6 +274,7 @@ export function extractFallback(
       confidence: 0.5,
       confidenceSource: "local",
       evidence: input.evidence,
+      evidenceSourceIds: [source.id],
       status: "pending",
       origin: "local",
       createdAt: now,
@@ -429,7 +431,7 @@ export function reviewFallback(
   draftLabel: string,
   draft: string
 ): { issues: ReviewIssue[]; summary: string } {
-  const approved = project.candidates.filter((c) => c.status === "approved");
+  const approved = freshApprovedCanon(project);
   const sentences = splitDraft(draft);
   const issues: ReviewIssue[] = [];
   let counter = 0;

@@ -1,0 +1,120 @@
+name: ATLAS R1 Trust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  r1-trust:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: atlas
+          POSTGRES_PASSWORD: atlas
+          POSTGRES_DB: atlas
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U atlas -d atlas"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: npm audit high
+        run: npm audit --audit-level=high
+      - name: Install Postgres client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply SQL migrations
+        env:
+          PGPASSWORD: atlas
+        run: |
+          for file in db/migrations/*.sql; do
+            echo "applying $file"
+            psql -v ON_ERROR_STOP=1 -h localhost -U atlas -d atlas -f "$file"
+          done
+      - name: Unit and file-storage tests
+        run: npm test
+        env:
+          DATABASE_URL: ""
+          ATLAS2_TEST_DATABASE_URL: ""
+          ATLAS2_E2E_STUB: ""
+      - name: Postgres integration
+        run: npx vitest run src/lib/atlas2/store.integration.test.ts
+        env:
+          CI: "true"
+          ATLAS2_REQUIRE_PG_TESTS: "1"
+          ATLAS2_TEST_DATABASE_URL: postgresql://atlas:atlas@localhost:5432/atlas
+          DATABASE_URL: postgresql://atlas:atlas@localhost:5432/atlas
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Production build
+        run: npm run build
+        env:
+          DATABASE_URL: ""
+      - name: API integration smoke
+        env:
+          ATLAS_BETA_ACCESS_TOKEN: e2e-correct-token
+          ATLAS2_E2E_STUB: "1"
+          DATABASE_URL: ""
+          ATLAS2_DATA_DIR: /tmp/atlas2-smoke
+        run: |
+          mkdir -p /tmp/atlas2-smoke
+          npm run start -- -p 3000 &
+          pid=$!
+          trap 'kill $pid || true' EXIT
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000/api/health >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          test "$ok" = 1
+          ATLAS_E2E_BASE_URL=http://127.0.0.1:3000 npm run e2e:api-smoke
+      - name: Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: Playwright UI E2E
+        env:
+          ATLAS2_E2E_STUB: "1"
+        run: npx playwright test --project=chromium
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore
+
+  visual:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.62.0-jammy
+    env:
+      CI: true
+      ATLAS2_E2E_STUB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install
+        run: npm ci
+      - name: Visual regression
+        run: npx playwright test --project=visual
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: visual-report
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore

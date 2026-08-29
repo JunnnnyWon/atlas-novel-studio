@@ -8,21 +8,51 @@ import type {
   ManuscriptChapter,
   Project,
   ProjectSummary,
+  RecoveryDraft,
+  ReviewJob,
   Source,
 } from "@/lib/atlas2/types";
-import { atlasBetaTokenStorageKey, withAtlasClientAuth } from "@/lib/atlas-client-auth";
+import { withAtlasClientAuth } from "@/lib/atlas-client-auth";
 import { canUseKeepaliveBody, jsonFetchInit } from "@/lib/atlas2/manuscript-flush";
+import { atlasDeviceId } from "@/lib/atlas2/local-recovery";
 
 const BASE = "/api/atlas2";
 
 function authenticated(init: RequestInit = {}) {
-  const token = typeof window === "undefined" ? "" : window.localStorage.getItem(atlasBetaTokenStorageKey);
-  return withAtlasClientAuth(init, token);
+  return withAtlasClientAuth(init);
+}
+
+export type SlimChapterResponse = {
+  chapter: { id: string; version: number; updatedAt: number };
+  serverVersion: number;
+};
+
+export type ServerChapterSnapshot = {
+  id: string;
+  title: string;
+  content: string;
+  contentRich: Record<string, unknown> | null;
+  version: number;
+  updatedAt: number;
+};
+
+export class ChapterVersionConflictError extends Error {
+  recoveryDraftId?: string;
+  serverChapter: ServerChapterSnapshot;
+  constructor(data: { error?: string; recoveryDraftId?: string; serverChapter: ServerChapterSnapshot }) {
+    super(data.error || "version-conflict");
+    this.name = "ChapterVersionConflictError";
+    this.recoveryDraftId = data.recoveryDraftId;
+    this.serverChapter = data.serverChapter;
+  }
 }
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, authenticated(jsonFetchInit(init)));
   const data = await res.json().catch(() => ({}));
+  if (res.status === 409 && (data as { error?: string }).error === "version-conflict" && (data as { serverChapter?: ServerChapterSnapshot }).serverChapter) {
+    throw new ChapterVersionConflictError(data as { error?: string; recoveryDraftId?: string; serverChapter: ServerChapterSnapshot });
+  }
   if (!res.ok) throw new Error((data as { error?: string }).error || `요청 실패 (${res.status})`);
   return data as T;
 }
@@ -235,21 +265,56 @@ export const client = {
       content?: string;
       contentRich?: Record<string, unknown> | null;
       order?: number;
-      checkpoint?: "ai-apply" | "manual";
+      checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
+      deviceId?: string;
     },
     options?: { keepalive?: boolean }
   ) => {
-    const encoded = JSON.stringify(body);
-    return jsonFetch<{ project: Project; chapter: ManuscriptChapter }>(`${BASE}/projects/${id}/manuscripts/${chapterId}`, {
+    const encoded = JSON.stringify({ ...body, deviceId: body.deviceId || atlasDeviceId() });
+    return jsonFetch<SlimChapterResponse>(`${BASE}/projects/${id}/manuscripts/${chapterId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-atlas-device-id": atlasDeviceId() },
       body: encoded,
       ...(options?.keepalive && canUseKeepaliveBody(encoded) ? { keepalive: true } : {}),
     });
   },
 
+  restoreChapter: (id: string, chapterId: string) =>
+    jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/manuscripts/${chapterId}/restore`, { method: "POST" }),
+
+  listRecoveryDrafts: (id: string) =>
+    jsonFetch<{ drafts: Array<{ id: string; chapterId: string; createdAt: number }> }>(`${BASE}/projects/${id}/recovery-drafts?status=open`),
+
+  getRecoveryDraft: (id: string, rid: string) =>
+    jsonFetch<{ draft: RecoveryDraft }>(`${BASE}/projects/${id}/recovery-drafts/${rid}`),
+
+  resolveRecoveryDraft: (
+    id: string,
+    rid: string,
+    resolution: "keep-local" | "use-server" | "merged",
+    patch?: { title?: string; content?: string; contentRich?: Record<string, unknown> | null },
+  ) =>
+    jsonFetch<{ ok: true; chapter?: SlimChapterResponse["chapter"]; serverVersion?: number }>(
+      `${BASE}/projects/${id}/recovery-drafts/${rid}/resolve`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resolution, ...patch }) },
+    ),
+
+  discardRecoveryDraft: (id: string, rid: string) =>
+    jsonFetch<{ ok: true }>(`${BASE}/projects/${id}/recovery-drafts/${rid}`, { method: "DELETE" }),
+
   deleteChapter: (id: string, chapterId: string) =>
     jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/manuscripts/${chapterId}`, { method: "DELETE" }),
+
+  applyManuscriptAssist: (
+    id: string,
+    chapterId: string,
+    input: { suggestionId: string; alternative: string; contentRich?: Record<string, unknown> | null }
+  ) =>
+    jsonFetch<SlimChapterResponse>(`${BASE}/projects/${id}/manuscripts/${chapterId}/assist/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
 
   assistManuscript: (
     id: string,
@@ -312,6 +377,45 @@ export const client = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ draftLabel, draft }),
     }),
+
+  startReviewJob: (id: string, input: { chapterId?: string; draftLabel?: string; draft?: string }) =>
+    jsonFetch<{ job: ReviewJob; approvedCanonCount: number; revalidationExcludedCount: number }>(
+      `${BASE}/projects/${id}/review-jobs`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+    ),
+
+  getReviewJob: (id: string, jobId: string) =>
+    jsonFetch<{ job: ReviewJob; approvedCanonCount: number; revalidationExcludedCount: number }>(
+      `${BASE}/projects/${id}/review-jobs/${jobId}`,
+    ),
+
+  createExport: async (
+    id: string,
+    body: { format: "md" | "docx" | "json"; manuscripts?: boolean; chapterIds?: string[]; includeUnverifiedCanon?: boolean; jsonBackup?: boolean },
+  ) => {
+    const res = await fetch(`${BASE}/projects/${id}/exports`, authenticated(jsonFetchInit({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })));
+    if (res.status === 409) {
+      const data = await res.json().catch(() => ({})) as { error?: string; unverifiedCount?: number };
+      throw Object.assign(new Error(data.error || "확인되지 않은 설정이 있습니다."), { unverifiedCount: data.unverifiedCount, status: 409 });
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || `요청 실패 (${res.status})`);
+    }
+    if (body.format === "json") return res.json();
+    const blobUrl = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = `atlas-submission.${body.format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(blobUrl);
+  },
 
   downloadExport,
 };

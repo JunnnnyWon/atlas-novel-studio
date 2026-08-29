@@ -17,15 +17,22 @@ export type SourceSpan = {
 
 export type SourceKind = "paste" | "txt" | "md" | "docx" | "pdf" | "hwpx" | "note" | "manuscript";
 
+export type SourceState = "active" | "superseded" | "deleted_history" | "archived";
+
 export type Source = {
   id: string;
+  lineageKey?: string;
   label: string;
   kind: SourceKind;
   text: string;
+  state?: SourceState;
   createdAt: number;
+  deactivatedAt?: number;
+  supersededBySourceId?: string;
   spans: SourceSpan[];
   manuscriptChapterId?: string;
   manuscriptRevisionId?: string;
+  manuscriptVersion?: number;
 };
 
 export type CanonKind =
@@ -45,7 +52,19 @@ export const CANON_KIND_LABEL: Record<CanonKind, string> = {
   knowledge: "지식 상태",
 };
 
-export type CandidateStatus = "pending" | "approved" | "rejected" | "superseded";
+export type CandidateStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "needs_revalidation"
+  | "retired"
+  | "superseded";
+
+export type RevalidationReason =
+  | "source-superseded"
+  | "chapter-deleted"
+  | "evidence-missing"
+  | "manual-request";
 
 export type CanonCandidate = {
   id: string;
@@ -57,7 +76,10 @@ export type CanonCandidate = {
   confidence: number; // 0..1
   confidenceSource: Provider; // model-scored vs heuristic
   evidence: string[]; // SourceSpan ids
+  evidenceSourceIds?: string[];
   status: CandidateStatus;
+  revalidationReason?: RevalidationReason;
+  lastVerifiedAt?: number;
   origin: Provider;
   createdAt: number;
   updatedAt: number;
@@ -88,12 +110,43 @@ export type ReviewIssue = {
   excerpt?: string; // the draft sentence it flags
   evidence: string[]; // canon fact ids the issue leans on
   suggestion?: string;
+  start?: number;
+  end?: number;
+};
+
+export type ReviewCoverage = {
+  totalCharacters: number;
+  reviewedCharacters: number;
+  chunksTotal: number;
+  chunksCompleted: number;
+  failedRanges: Array<{ start: number; end: number; reason: string }>;
+  sourceChapterVersion: number;
+  canonSnapshotIds: string[];
+};
+
+export type ReviewJobStatus = "queued" | "running" | "partial" | "completed" | "failed" | "canceled";
+
+export type ReviewJob = {
+  id: string;
+  projectId: string;
+  chapterId?: string;
+  scope: "selection" | "scene" | "chapter" | "multi-chapter";
+  status: ReviewJobStatus;
+  progress: number;
+  coverage: ReviewCoverage;
+  review?: DraftReview;
+  createdAt: number;
+  updatedAt: number;
 };
 
 export type DraftReview = {
   id: string;
   createdAt: number;
+  projectId?: string;
+  chapterId?: string;
   draftLabel: string;
+  scope?: "selection" | "scene" | "chapter" | "multi-chapter";
+  coverage?: ReviewCoverage;
   issues: ReviewIssue[];
   summary: string;
   provider: Provider;
@@ -110,10 +163,22 @@ export type ContextCitation = {
 export type ContextAnswer = {
   id: string;
   createdAt: number;
+  threadId?: string;
+  parentAnswerId?: string;
   question: string;
   answer: string;
+  grounded?: boolean;
   citations: ContextCitation[];
   uncertainty?: string;
+  scope?: {
+    throughChapterOrder?: number;
+    includePlannedCanon: boolean;
+    audience: "writer" | "reader";
+  };
+  sourceSnapshot?: Array<{ sourceId: string; state: SourceState; version?: number }>;
+  canonSnapshotIds?: string[];
+  stale?: boolean;
+  staleReason?: string;
   provider: Provider;
   fallback: boolean;
   retrievalMode?: "hybrid" | "lexical";
@@ -124,7 +189,13 @@ export type CharacterSeed = { name: string; role: string; note: string };
 
 export type ProjectCreationMode = "idea" | "manuscript";
 export type OverviewStatus = "empty" | "generating" | "suggested" | "ready" | "failed";
-export type ManuscriptRevisionReason = "analysis" | "before-ai-apply" | "after-ai-apply" | "manual";
+export type ManuscriptRevisionReason =
+  | "analysis"
+  | "before-ai-apply"
+  | "after-ai-apply"
+  | "manual"
+  | "autosave-checkpoint"
+  | "conflict-recovery";
 export type ManuscriptAssistAction =
   | "polish"
   | "dialogue"
@@ -147,24 +218,66 @@ export type ManuscriptChapter = {
   createdAt: number;
   updatedAt: number;
   lastAnalyzedRevisionId?: string;
+  activeAnalysisSourceId?: string;
+  analyzedVersion?: number;
+  deletedAt?: number;
 };
 
 export type ManuscriptRevision = {
   id: string;
   chapterId: string;
+  title?: string;
   content: string;
+  contentRich?: ManuscriptRichContent | null;
   version: number;
+  checksum?: string;
   createdAt: number;
+  createdBy?: string;
+  deviceId?: string;
   reason: ManuscriptRevisionReason;
+};
+
+export type AssistSnapshot = {
+  suggestionId: string;
+  projectId: string;
+  chapterId: string;
+  chapterVersion: number;
+  selectionStart: number;
+  selectionEnd: number;
+  selectedText: string;
+  selectedTextHash: string;
+  action: ManuscriptAssistAction;
+  createdAt: number;
+  expiresAt: number;
 };
 
 export type ManuscriptAssistResult = {
   action: ManuscriptAssistAction;
+  snapshot?: AssistSnapshot;
   diagnosis: string;
   alternatives: string[];
   canonEvidence: { id: string; statement: string }[];
   provider: Provider;
   available: boolean;
+};
+
+export type RecoveryDraftStatus = "open" | "merged" | "discarded" | "expired";
+
+export type RecoveryDraft = {
+  id: string;
+  projectId: string;
+  chapterId: string;
+  actorId: string;
+  deviceId?: string;
+  baseVersion: number;
+  serverVersion: number;
+  title: string;
+  content: string;
+  contentRich: ManuscriptRichContent | null;
+  checksum: string;
+  status: RecoveryDraftStatus;
+  createdAt: number;
+  resolvedAt?: number;
 };
 
 export type Project = {
@@ -220,4 +333,12 @@ export type ProjectSummary = {
 
 export function approvedCanon(project: Project): CanonCandidate[] {
   return project.candidates.filter((c) => c.status === "approved");
+}
+
+export function chapterLineageKey(chapterId: string): string {
+  return `chapter:${chapterId}`;
+}
+
+export function uploadLineageKey(sourceId: string): string {
+  return `upload:${sourceId}`;
 }

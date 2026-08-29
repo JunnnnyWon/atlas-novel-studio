@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import type { Editor } from "@tiptap/core";
-import { client } from "./client";
+import { client, ChapterVersionConflictError } from "./client";
 import type {
   ManuscriptAssistAction,
   ManuscriptAssistResult,
@@ -32,6 +32,15 @@ import {
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice, ProviderTag } from "./studio-shared";
+import { replaceAllPreservingMarks } from "@/lib/atlas2/manuscript-replace";
+import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
+import {
+  atlasDeviceId,
+  deleteLocalChapterSnapshot,
+  getLocalChapterSnapshot,
+  putLocalChapterSnapshot,
+} from "@/lib/atlas2/local-recovery";
+import { ConflictDialog, type ConflictSides } from "./ConflictDialog";
 
 const ASSIST_ACTIONS: { key: ManuscriptAssistAction; label: string; hint: string }[] = [
   { key: "polish", label: "윤문", hint: "어색함과 반복을 정리하되 문체와 의미를 보존합니다." },
@@ -306,14 +315,19 @@ function FindReplaceBar({
 
   const replaceAll = () => {
     if (!editor || readOnly || !query) return;
-    const plain = editorPlainText(editor);
-    if (!plain.includes(query)) return;
-    editor.commands.setContent(plain.split(query).join(replace));
+    replaceAllPreservingMarks(editor, query, replace);
   };
 
   return (
     <div className="manuscript-find-bar">
-      <input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="찾을 문구" aria-label="찾기" />
+      <input
+        className="field"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (shouldSubmitOnEnter(event)) findNext(); }}
+        placeholder="찾을 문구"
+        aria-label="찾기"
+      />
       <input className="field" value={replace} onChange={(event) => setReplace(event.target.value)} placeholder="바꿀 문구" aria-label="바꾸기" />
       <button type="button" className="btn btn-sm" onClick={findNext} disabled={!query}>다음</button>
       <button type="button" className="btn btn-sm" onClick={replaceOne} disabled={readOnly || !query}>바꾸기</button>
@@ -360,6 +374,7 @@ export function ManuscriptEditor({
   onDraftChange,
   showTip,
   onDismissTip,
+  highlightExcerpt,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -374,6 +389,7 @@ export function ManuscriptEditor({
   onDraftChange: (draft: LiveDraft | null) => void;
   showTip: boolean;
   onDismissTip: () => void;
+  highlightExcerpt?: string | null;
 }) {
   const requested = chapterId
     ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
@@ -384,7 +400,9 @@ export function ManuscriptEditor({
   const [content, setContent] = useState(active?.content || "");
   const [contentRich, setContentRich] = useState<ManuscriptRichContent | null>(active?.contentRich ?? null);
   const [version, setVersion] = useState(active?.version || 1);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "offline" | "conflict">("saved");
+  const [savedAt, setSavedAt] = useState<number | null>(active?.updatedAt || null);
+  const [conflict, setConflict] = useState<ConflictSides | null>(null);
   const [selection, setSelection] = useState<EditorSelection | null>(null);
   const [assist, setAssist] = useState<ManuscriptAssistResult | null>(null);
   const [assistBusy, setAssistBusy] = useState<ManuscriptAssistAction | null>(null);
@@ -405,6 +423,7 @@ export function ManuscriptEditor({
   const saveQueueRef = useRef<Promise<ManuscriptChapter | null>>(Promise.resolve(null));
   const flushDedupeRef = useRef(createManuscriptFlushDedupe());
   const editorRef = useRef<Editor | null>(null);
+  const assistAnchorRef = useRef<EditorSelection | null>(null);
 
   const extensions = useMemo(() => createManuscriptEditorExtensions(), []);
 
@@ -451,6 +470,15 @@ export function ManuscriptEditor({
 
   useEffect(() => {
     if (!editor) return;
+    const selectAll = () => {
+      editor.chain().focus().selectAll().run();
+    };
+    window.addEventListener("atlas:select-all", selectAll);
+    return () => window.removeEventListener("atlas:select-all", selectAll);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
     const dom = editor.view.dom;
     const onCompositionStart = () => setComposing(true);
     const onCompositionEnd = () => {
@@ -484,15 +512,30 @@ export function ManuscriptEditor({
     editor?.commands.setContent(initialTipTapDoc(chapter.content, chapter.contentRich));
   }, [editor]);
 
+  const patchSavedChapter = useCallback((chapterId: string, version: number, updatedAt: number) => {
+    setProject({
+      ...project,
+      manuscripts: project.manuscripts.map((chapter) => (
+        chapter.id === chapterId
+          ? { ...chapter, version, updatedAt, title: titleRef.current, content: contentRef.current, contentRich: contentRichRef.current }
+          : chapter
+      )),
+    });
+  }, [project, setProject]);
+
   const saveNow = useCallback(async (options?: {
-    checkpoint?: "ai-apply" | "manual";
+    checkpoint?: "ai-apply" | "manual" | "autosave-checkpoint" | "conflict-recovery";
     content?: string;
     contentRich?: ManuscriptRichContent | null;
     title?: string;
   }) => {
     const task = saveQueueRef.current.then(async () => {
       const currentChapterId = activeIdRef.current;
-      if (!currentChapterId) return null;
+      if (!currentChapterId || conflict) return null;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setSaveState("offline");
+        return null;
+      }
       setSaveState("saving");
       try {
         const response = await client.updateChapter(project.id, currentChapterId, {
@@ -501,34 +544,36 @@ export function ManuscriptEditor({
           content: options?.content ?? contentRef.current,
           contentRich: options?.contentRich ?? contentRichRef.current,
           checkpoint: options?.checkpoint,
+          deviceId: atlasDeviceId(),
         });
         versionRef.current = response.chapter.version;
         setVersion(response.chapter.version);
-        setProject(response.project);
+        setSavedAt(response.chapter.updatedAt);
+        patchSavedChapter(currentChapterId, response.chapter.version, response.chapter.updatedAt);
+        await deleteLocalChapterSnapshot(project.id, currentChapterId);
         setSaveState("saved");
-        return response.chapter;
+        return { id: currentChapterId, version: response.chapter.version, updatedAt: response.chapter.updatedAt } as ManuscriptChapter;
       } catch (error) {
-        setSaveState("error");
-        const message = (error as Error).message;
-        if (message.includes("다른 창") || message.includes("최신 내용")) {
-          try {
-            const latest = await client.getProject(project.id);
-            const chapter = latest.project.manuscripts.find((item) => item.id === currentChapterId);
-            setProject(latest.project);
-            if (chapter) loadChapter(chapter);
-            flash("다른 창의 수정이 먼저 저장되어 최신 원고를 다시 불러왔어요.", true);
-            return null;
-          } catch {
-            // Preserve the original conflict message when refresh also fails.
-          }
+        if (error instanceof ChapterVersionConflictError) {
+          setSaveState("conflict");
+          setConflict({
+            recoveryDraftId: error.recoveryDraftId,
+            localTitle: titleRef.current,
+            localContent: contentRef.current,
+            serverTitle: error.serverChapter.title,
+            serverContent: error.serverChapter.content,
+            serverVersion: error.serverChapter.version,
+          });
+          return null;
         }
-        flash(message, true);
+        setSaveState(typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error");
+        flash((error as Error).message, true);
         return null;
       }
     });
     saveQueueRef.current = task;
     return task;
-  }, [flash, loadChapter, project.id, setProject]);
+  }, [conflict, flash, patchSavedChapter, project.id]);
 
   const flushKeepalive = useCallback(() => {
     const queued = saveQueueRef.current;
@@ -574,11 +619,62 @@ export function ManuscriptEditor({
   ));
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
+    if (conflict) return;
     if (!shouldRunDebouncedAutosave(dirty, composing)) return;
     setSaveState("saving");
     const timer = window.setTimeout(() => void saveNow(), 1200);
     return () => window.clearTimeout(timer);
-  }, [composing, content, contentRich, dirty, saveNow, title]);
+  }, [composing, conflict, content, contentRich, dirty, saveNow, title]);
+
+  useEffect(() => {
+    if (!dirty || !activeId || readOnly) return;
+    void putLocalChapterSnapshot({
+      projectId: project.id,
+      chapterId: activeId,
+      baseVersion: version,
+      title,
+      content,
+      contentRich,
+      updatedAt: Date.now(),
+    });
+  }, [activeId, content, contentRich, dirty, project.id, readOnly, title, version]);
+
+  useEffect(() => {
+    if (!activeId || readOnly) return;
+    let cancelled = false;
+    void getLocalChapterSnapshot(project.id, activeId).then((snapshot) => {
+      if (cancelled || !snapshot || !dirtyRef.current && snapshot.content === contentRef.current) return;
+      if (snapshot.content === contentRef.current && snapshot.title === titleRef.current) return;
+      if (snapshot.baseVersion > versionRef.current) return;
+      setTitle(snapshot.title);
+      titleRef.current = snapshot.title;
+      setContent(snapshot.content);
+      contentRef.current = snapshot.content;
+      setContentRich(snapshot.contentRich);
+      contentRichRef.current = snapshot.contentRich;
+      editorRef.current?.commands.setContent(initialTipTapDoc(snapshot.content, snapshot.contentRich));
+    });
+    return () => { cancelled = true; };
+  }, [activeId, project.id, readOnly]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    void client.listRecoveryDrafts(project.id).then(({ drafts }) => {
+      const open = drafts.find((draft) => draft.chapterId === activeIdRef.current);
+      if (!open) return;
+      return client.getRecoveryDraft(project.id, open.id).then(({ draft }) => {
+        setConflict({
+          recoveryDraftId: draft.id,
+          localTitle: draft.title,
+          localContent: draft.content,
+          serverTitle: titleRef.current,
+          serverContent: contentRef.current,
+          serverVersion: versionRef.current,
+        });
+        setSaveState("conflict");
+      });
+    }).catch(() => undefined);
+  }, [project.id, readOnly]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -665,12 +761,13 @@ export function ManuscriptEditor({
       return;
     }
     if (next.id === activeIdRef.current) return;
+    if (conflict) return;
     const apply = async () => {
       if (dirtyRef.current) await saveNow();
       loadChapter(next);
     };
     void apply();
-  }, [chapterId, loadChapter, project.manuscripts, saveNow]);
+  }, [chapterId, conflict, loadChapter, project.manuscripts, saveNow]);
 
   const startResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -716,9 +813,10 @@ export function ManuscriptEditor({
   };
 
   const requestAssist = async (action: ManuscriptAssistAction) => {
-    if (!active || !selection) return;
+    if (!active || !selection || !editor) return;
     const saved = dirty ? await saveNow() : active;
     if (!saved) return;
+    assistAnchorRef.current = selection;
     setAssistBusy(action);
     setAssist(null);
     try {
@@ -731,29 +829,36 @@ export function ManuscriptEditor({
       setAssist(response.result);
     } catch (error) {
       flash((error as Error).message, true);
+      assistAnchorRef.current = null;
     } finally {
       setAssistBusy(null);
     }
   };
 
   const applyAlternative = async (alternative: string) => {
-    if (!editor || !selection) return;
+    if (!editor || !assist?.snapshot || !active) return;
     const current = selectionFromEditor(editor);
-    if (!current || current.text !== selection.text) {
-      flash("선택한 원문이 달라졌습니다. 문장을 다시 선택해 주세요.", true);
+    const range = current?.text === assist.snapshot.selectedText ? current : assistAnchorRef.current;
+    if (!range || range.text !== assist.snapshot.selectedText) {
+      flash("이 제안은 이전 선택 영역 기준입니다", true);
       return;
     }
-    editor.chain().focus().insertContentAt({ from: current.from, to: current.to }, alternative).run();
-    syncEditorSnapshot(editor);
-    const saved = await saveNow({
-      checkpoint: "ai-apply",
-      content: contentRef.current,
-      contentRich: contentRichRef.current,
-    });
-    if (saved) {
+    try {
+      const response = await client.applyManuscriptAssist(project.id, active.id, {
+        suggestionId: assist.snapshot.suggestionId,
+        alternative,
+      });
+      editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, alternative).run();
+      syncEditorSnapshot(editor);
+      versionRef.current = response.chapter.version;
+      setVersion(response.chapter.version);
+      patchSavedChapter(active.id, response.chapter.version, response.chapter.updatedAt);
       setSelection(null);
       setAssist(null);
+      assistAnchorRef.current = null;
       flash("선택한 대안을 반영하고 복원 지점을 남겼어요.");
+    } catch (error) {
+      flash((error as Error).message, true);
     }
   };
 
@@ -763,7 +868,10 @@ export function ManuscriptEditor({
   const restoreRevision = async () => {
     const revision = revisions.find((item) => item.id === revisionId);
     if (!revision || !editor) return;
-    editor.commands.setContent(initialTipTapDoc(revision.content));
+    if (!revision.contentRich) {
+      flash("이 복원 지점은 서식 없이 저장된 이전 버전입니다. 본문만 복원합니다.", true);
+    }
+    editor.commands.setContent(initialTipTapDoc(revision.content, revision.contentRich));
     syncEditorSnapshot(editor);
     const saved = await saveNow({
       checkpoint: "manual",
@@ -775,6 +883,70 @@ export function ManuscriptEditor({
   const lastAnalyzed = active?.lastAnalyzedRevisionId
     ? project.manuscriptRevisions.find((revision) => revision.id === active.lastAnalyzedRevisionId)
     : null;
+  const assistStale = Boolean(
+    assist?.snapshot
+    && (
+      version !== assist.snapshot.chapterVersion
+      || assist.snapshot.expiresAt <= Date.now()
+      || (editor?.isFocused && (
+        !selection
+        || selection.text !== assist.snapshot.selectedText
+        || selection.start !== assist.snapshot.selectionStart
+        || selection.end !== assist.snapshot.selectionEnd
+      ))
+      || (!editor?.isFocused && assistAnchorRef.current
+        && editorPlainText(editor).slice(assist.snapshot.selectionStart, assist.snapshot.selectionEnd) !== assist.snapshot.selectedText)
+    ),
+  );
+  const saveLabel = saveState === "saving"
+    ? "저장 중"
+    : saveState === "offline"
+      ? "오프라인"
+      : saveState === "error"
+        ? "저장 실패"
+        : saveState === "conflict"
+          ? "충돌 해결 필요"
+          : `저장됨${savedAt ? ` · ${new Date(savedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}` : ""}`;
+
+  const resolveConflict = async (resolution: "keep-local" | "use-server" | "merged", merged?: string) => {
+    if (!conflict) return;
+    try {
+      if (conflict.recoveryDraftId) {
+        const result = await client.resolveRecoveryDraft(
+          project.id,
+          conflict.recoveryDraftId,
+          resolution,
+          resolution === "merged" ? { title: conflict.localTitle, content: merged || conflict.localContent } : undefined,
+        );
+        if (result.chapter) {
+          versionRef.current = result.chapter.version;
+          setVersion(result.chapter.version);
+        }
+      }
+      if (resolution === "use-server") {
+        const latest = await client.getProject(project.id);
+        setProject(latest.project);
+        const chapter = latest.project.manuscripts.find((item) => item.id === activeIdRef.current);
+        if (chapter) loadChapter(chapter);
+      } else if (resolution === "keep-local" || resolution === "merged") {
+        const latest = await client.getProject(project.id);
+        setProject(latest.project);
+        const chapter = latest.project.manuscripts.find((item) => item.id === activeIdRef.current);
+        if (chapter) loadChapter(chapter);
+      }
+      setConflict(null);
+      setSaveState("saved");
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
+  };
+
+  useEffect(() => {
+    if (!editor || !highlightExcerpt) return;
+    const index = editorPlainText(editor).indexOf(highlightExcerpt);
+    if (index < 0) return;
+    focusPlainRange(editor, index, index + highlightExcerpt.length);
+  }, [editor, highlightExcerpt]);
 
   return (
     <section className="writing-surface" ref={writingSurfaceRef}>
@@ -789,7 +961,7 @@ export function ManuscriptEditor({
           <div className="writing-head">
             <input className="chapter-title-input" value={title} onChange={(event) => setTitle(event.target.value)} aria-label="회차 제목" readOnly={readOnly} />
             <div className="writing-meta">
-              <span className={`save-state save-indicator-v2 ${saveState}`}>{saveState === "saving" ? "저장 중" : saveState === "error" ? "저장 실패" : "저장됨"}</span>
+              <span className={`save-state save-indicator-v2 ${saveState}`}>{saveLabel}</span>
             </div>
           </div>
           <div className="manuscript-pane-host">
@@ -842,12 +1014,13 @@ export function ManuscriptEditor({
           {!readOnly && assist && (
             <div className="assist-panel panel-v2">
               <div className="panel-title panel-title-v2"><h2>{ASSIST_ACTIONS.find((action) => action.key === assist.action)?.label || "편집 의견"}</h2><ProviderTag fallback={assist.provider === "local"} /></div>
+              {assistStale && <p className="uncertain">이 제안은 이전 선택 영역 기준입니다</p>}
               <p className={assist.available ? "cand-statement" : "uncertain"}>{assist.diagnosis}</p>
               {assist.canonEvidence.map((evidence) => <div className="cite" key={evidence.id}><span className="coord">설정</span><span className="txt">{evidence.statement}</span></div>)}
               {assist.alternatives.map((alternative, index) => (
                 <div className="alternative" key={`alt-${active?.id || "new"}-${index}`}>
                   <div><span className="eyebrow">대안 {index + 1}</span><p>{alternative}</p></div>
-                  <button className="btn btn-approve" aria-label={`대안 ${index + 1} 적용`} onClick={() => void applyAlternative(alternative)}>이 문장으로 바꾸기</button>
+                  <button className="btn btn-approve" disabled={assistStale} onClick={() => void applyAlternative(alternative)}>이 문장으로 바꾸기</button>
                 </div>
               ))}
             </div>
@@ -865,6 +1038,15 @@ export function ManuscriptEditor({
         </>
       ) : (
         <div className="empty-writing">{readOnly ? <span className="empty-note">아직 작성된 회차가 없습니다.</span> : <button className="btn btn-primary" onClick={onAddChapter}>첫 회차 만들기</button>}</div>
+      )}
+      {conflict && (
+        <ConflictDialog
+          conflict={conflict}
+          onKeepLocal={() => void resolveConflict("keep-local")}
+          onUseServer={() => void resolveConflict("use-server")}
+          onMerged={(content) => void resolveConflict("merged", content)}
+          onCopy={() => void navigator.clipboard.writeText(conflict.localContent)}
+        />
       )}
     </section>
   );

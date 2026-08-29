@@ -8,6 +8,7 @@ import { runExtract } from "./ai";
 import { inferGenre } from "./engine";
 import { chaptersFromManuscript, extractFailureMessage } from "./novel-import";
 import { manuscriptFormatError } from "./manuscript-formats";
+import { attachSourceLifecycle } from "./source-lifecycle";
 import { atlas2Database, atlas2DataDir, getProject, internalUserId, newId, withAtlas2User } from "./store";
 import { buildSource, extractFile, MANUSCRIPT_FILE_PATTERN, MAX_MANUSCRIPT_CHARS, sourceOrdinalFromId, suggestManuscriptTitles } from "./text";
 import type { ManuscriptRevision, Source, SourceKind } from "./types";
@@ -424,10 +425,10 @@ async function importClaimedItem(item: Record<string, unknown>) {
       }
     } else {
       targetId = newId("src");
-      const source = buildSource({ id: targetId, ordinal: sourceOrdinalFromId(targetId), label: String(item.title),
-        kind: extracted.kind as SourceKind, text, createdAt: Date.now() });
-      await client.query(`INSERT INTO atlas2_sources (id, project_id, label, kind, text, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, NOW(), NOW())`, [source.id, item.project_id, source.label, source.kind, source.text]);
+      const source = attachSourceLifecycle(buildSource({ id: targetId, ordinal: sourceOrdinalFromId(targetId), label: String(item.title),
+        kind: extracted.kind as SourceKind, text, createdAt: Date.now() }));
+      await client.query(`INSERT INTO atlas2_sources (id, project_id, label, kind, text, created_at, updated_at, lineage_key, state)
+        VALUES ($1, $2, $3, $4, $5, NOW(), NOW(), $6, 'active')`, [source.id, item.project_id, source.label, source.kind, source.text, source.lineageKey]);
       for (const span of source.spans) await client.query(`INSERT INTO atlas2_source_spans
         (id, project_id, source_id, span_index, start_offset, end_offset, text, hash)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id, id) DO NOTHING`,
@@ -468,10 +469,14 @@ async function persistAnalysisForTarget(item: Record<string, unknown>, options: 
     revision = { id: newId("rev"), chapterId: chapter.id, content: chapter.content, version: chapter.version,
       reason: "analysis", createdAt: Date.now() };
     const sourceId = newId("src");
-    source = buildSource({ id: sourceId, ordinal: sourceOrdinalFromId(sourceId),
-      label: `${chapter.title} · 분석본 v${chapter.version}`, kind: "manuscript", text: chapter.content, createdAt: Date.now() });
-    source.manuscriptChapterId = chapter.id;
-    source.manuscriptRevisionId = revision.id;
+    source = attachSourceLifecycle(buildSource({ id: sourceId, ordinal: sourceOrdinalFromId(sourceId),
+      label: `${chapter.title} · 분석본 v${chapter.version}`, kind: "manuscript", text: chapter.content, createdAt: Date.now() }), {
+      lineageKey: `chapter:${chapter.id}`,
+      manuscriptChapterId: chapter.id,
+      manuscriptRevisionId: revision.id,
+      manuscriptVersion: chapter.version,
+      state: "active",
+    });
   } else {
     const found = project.sources.find((value) => value.id === item.target_id);
     if (!found) throw new Error("가져온 자료를 찾을 수 없습니다.");
@@ -492,14 +497,20 @@ async function persistAnalysisForTarget(item: Record<string, unknown>, options: 
       await client.query(`DELETE FROM atlas_manuscript_revisions WHERE id IN (
         SELECT id FROM atlas_manuscript_revisions WHERE chapter_id = $1 ORDER BY created_at DESC OFFSET 20
       )`, [revision.chapterId]);
+      await client.query(
+        `UPDATE atlas2_sources SET state = 'superseded', superseded_by_source_id = $1, deactivated_at = NOW()
+         WHERE project_id = $2 AND lineage_key = $3 AND state = 'active' AND id <> $1`,
+        [source.id, item.project_id, source.lineageKey],
+      );
       await client.query(`INSERT INTO atlas2_sources
-        (id, project_id, label, kind, text, manuscript_chapter_id, manuscript_revision_id, created_at, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8 / 1000.0),NOW())`,
-      [source.id, item.project_id, source.label, source.kind, source.text, source.manuscriptChapterId, source.manuscriptRevisionId, source.createdAt]);
+        (id, project_id, label, kind, text, manuscript_chapter_id, manuscript_revision_id, created_at, updated_at,
+         lineage_key, state, manuscript_version)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8 / 1000.0),NOW(),$9,'active',$10)`,
+      [source.id, item.project_id, source.label, source.kind, source.text, source.manuscriptChapterId, source.manuscriptRevisionId, source.createdAt, source.lineageKey, source.manuscriptVersion ?? null]);
       for (const span of source.spans) await client.query(`INSERT INTO atlas2_source_spans
         (id, project_id, source_id, span_index, start_offset, end_offset, text, hash)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id,id) DO NOTHING`,
-      [span.id, item.project_id, source.id, span.index, span.start, span.end, span.text, span.hash]);
+        [span.id, item.project_id, source.id, span.index, span.start, span.end, span.text, span.hash]);
       await client.query(`UPDATE atlas2_canon_candidates candidate SET status = 'superseded', updated_at = NOW()
         WHERE candidate.project_id = $1 AND candidate.status = 'pending' AND EXISTS (
           SELECT 1 FROM jsonb_array_elements_text(candidate.evidence) evidence(id)
@@ -507,6 +518,16 @@ async function persistAnalysisForTarget(item: Record<string, unknown>, options: 
           JOIN atlas2_sources old_source ON old_source.id = span.source_id
           WHERE old_source.manuscript_chapter_id = $2 AND old_source.id <> $3
         )`, [item.project_id, revision.chapterId, source.id]);
+      await client.query(`UPDATE atlas2_canon_candidates candidate
+        SET status = 'needs_revalidation', revalidation_reason = 'source-superseded', updated_at = NOW()
+        WHERE candidate.project_id = $1 AND candidate.status = 'approved' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(COALESCE(candidate.evidence_source_ids, '[]'::jsonb)) source_id(id)
+          JOIN atlas2_sources old_source ON old_source.id = source_id.id
+          WHERE old_source.manuscript_chapter_id = $2 AND old_source.id <> $3
+        )`, [item.project_id, revision.chapterId, source.id]);
+      await client.query(`UPDATE atlas_manuscript_chapters
+        SET active_analysis_source_id = $1, analyzed_version = version
+        WHERE id = $2 AND project_id = $3`, [source.id, revision.chapterId, item.project_id]);
     } else {
       await client.query(`UPDATE atlas2_canon_candidates candidate SET status = 'superseded', updated_at = NOW()
         WHERE candidate.project_id = $1 AND candidate.status = 'pending' AND EXISTS (
@@ -516,11 +537,12 @@ async function persistAnalysisForTarget(item: Record<string, unknown>, options: 
         )`, [item.project_id, source.id]);
     }
     for (const candidate of extraction.candidates) await client.query(`INSERT INTO atlas2_canon_candidates
-      (id, project_id, kind, title, statement, detail, tags, confidence, confidence_source, evidence, status, origin, created_at, updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12,to_timestamp($13 / 1000.0),to_timestamp($14 / 1000.0))
+      (id, project_id, kind, title, statement, detail, tags, confidence, confidence_source, evidence, status, origin, created_at, updated_at, evidence_source_ids)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12,to_timestamp($13 / 1000.0),to_timestamp($14 / 1000.0),$15::jsonb)
       ON CONFLICT (id) DO NOTHING`, [candidate.id, item.project_id, candidate.kind, candidate.title, candidate.statement,
       candidate.detail || null, JSON.stringify(candidate.tags), candidate.confidence, candidate.confidenceSource,
-      JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt]);
+      JSON.stringify(candidate.evidence), candidate.status, candidate.origin, candidate.createdAt, candidate.updatedAt,
+      JSON.stringify(candidate.evidenceSourceIds || [source.id])]);
     const now = Date.now();
     await client.query(`UPDATE atlas_projects SET updated_at = NOW(),
       project_state = jsonb_set(project_state - '_normalizedSignature', '{updatedAt}', to_jsonb($2::bigint)) WHERE id = $1`, [item.project_id, now]);

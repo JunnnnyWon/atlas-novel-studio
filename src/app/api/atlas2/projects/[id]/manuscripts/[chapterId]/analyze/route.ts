@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { runExtract } from "@/lib/atlas2/ai";
 import { appendManuscriptRevision, findChapter } from "@/lib/atlas2/manuscript";
+import { applyChapterAnalysis } from "@/lib/atlas2/source-lifecycle";
 import { Atlas2WriteConflictError, getProject, newId, saveProject } from "@/lib/atlas2/store";
-import type { ManuscriptRevision, Project } from "@/lib/atlas2/types";
+import type { ManuscriptRevision, Project, Source } from "@/lib/atlas2/types";
 import { buildSource, sourceOrdinalFromId } from "@/lib/atlas2/text";
 
 export const runtime = "nodejs";
@@ -13,9 +14,8 @@ function mergeAnalysis(project: Project, input: {
   chapterId: string;
   analyzedVersion: number;
   revision: ManuscriptRevision;
-  source: Project["sources"][number];
+  source: Source;
   candidates: Project["candidates"];
-  previousSpanIds: Set<string>;
 }) {
   const otherRevisions = project.manuscriptRevisions.filter((item) => item.chapterId !== input.chapterId);
   const chapterRevisions = project.manuscriptRevisions
@@ -23,18 +23,16 @@ function mergeAnalysis(project: Project, input: {
     .concat(input.revision)
     .slice(-20);
   project.manuscriptRevisions = otherRevisions.concat(chapterRevisions);
-  project.sources = project.sources
-    .filter((item) => item.id !== input.source.id)
-    .concat(input.source);
-  project.candidates = project.candidates.map((candidate) =>
-    candidate.status === "pending" && candidate.evidence.some((id) => input.previousSpanIds.has(id))
-      ? { ...candidate, status: "superseded" as const, updatedAt: Date.now() }
-      : candidate
-  );
-  const candidateIds = new Set(project.candidates.map((candidate) => candidate.id));
-  project.candidates.push(...input.candidates.filter((candidate) => !candidateIds.has(candidate.id)));
+  applyChapterAnalysis(project, {
+    chapterId: input.chapterId,
+    source: input.source,
+    candidates: input.candidates,
+    revisionId: input.revision.id,
+  });
   const latestChapter = findChapter(project, input.chapterId);
-  if (latestChapter?.version === input.analyzedVersion) latestChapter.lastAnalyzedRevisionId = input.revision.id;
+  if (latestChapter && latestChapter.version !== input.analyzedVersion) {
+    latestChapter.lastAnalyzedRevisionId = undefined;
+  }
   return project;
 }
 
@@ -67,8 +65,8 @@ export async function POST(
   if (chapter.content.trim().length < 10) return NextResponse.json({ error: "분석할 원고가 너무 짧습니다." }, { status: 400 });
 
   const revision = appendManuscriptRevision(project, chapter, "analysis");
-  const previousSourceIds = new Set(
-    project.sources.filter((source) => source.manuscriptChapterId === chapter.id).map((source) => source.id)
+  const previousActive = project.sources.find(
+    (item) => item.manuscriptChapterId === chapter.id && (item.state || "active") === "active",
   );
   const sourceId = newId("src");
   const source = buildSource({
@@ -81,11 +79,9 @@ export async function POST(
   });
   source.manuscriptChapterId = chapter.id;
   source.manuscriptRevisionId = revision.id;
-  const previousSpanIds = new Set(
-    project.sources
-      .filter((item) => previousSourceIds.has(item.id))
-      .flatMap((item) => item.spans.map((span) => span.id))
-  );
+  source.lineageKey = `chapter:${chapter.id}`;
+  source.state = "active";
+  source.manuscriptVersion = chapter.version;
   const analysisSnapshot = { ...project, sources: project.sources.concat(source) };
   const extraction = await runExtract(analysisSnapshot, source);
   const saved = await saveAnalysisWithRetry(id, auth.actor.userId, {
@@ -94,14 +90,25 @@ export async function POST(
     revision,
     source,
     candidates: extraction.candidates,
-    previousSpanIds,
   });
   if (!saved) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
+  const revalidationCount = saved.candidates.filter(
+    (candidate) => candidate.status === "needs_revalidation" && candidate.revalidationReason === "source-superseded",
+  ).length;
+  const activeSource = saved.sources.find((item) => item.id === source.id);
   return NextResponse.json({
     project: saved,
     revision,
-    source,
+    source: activeSource || source,
     candidates: extraction.candidates,
+    revalidationCount,
+    supersededSourceId: previousActive?.id,
+    activeSourceId: source.id,
+    coverage: {
+      totalCharacters: chapter.content.length,
+      analyzedCharacters: chapter.content.length,
+      failedRanges: [],
+    },
     provider: extraction.provider,
     fallback: extraction.fallback,
     fallbackReason: extraction.fallbackReason,

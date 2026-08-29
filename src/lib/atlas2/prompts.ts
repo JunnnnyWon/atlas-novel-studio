@@ -3,7 +3,7 @@
 // and to return strict JSON, so the response can drive real structured state.
 
 import type { CanonKind, ManuscriptAssistAction, Project } from "./types";
-import { approvedCanon } from "./types";
+import { freshApprovedCanon, visibleChapters } from "./source-lifecycle";
 import type { CanonHit, SpanHit } from "./retrieval";
 
 const SYSTEM_BASE =
@@ -53,7 +53,7 @@ export function genesisMessages(topic: string) {
 }
 
 export function manuscriptOverviewMessages(project: Project) {
-  const chapters = project.manuscripts
+  const chapters = visibleChapters(project)
     .slice()
     .sort((a, b) => a.order - b.order)
     .map((chapter) => `[#${chapter.id} v${chapter.version} ${chapter.title}]\n${chapter.content.slice(0, 12_000)}`)
@@ -157,7 +157,7 @@ export function contextMessages(
 // --- Draft review ------------------------------------------------------------
 
 export function reviewMessages(project: Project, draftLabel: string, draft: string) {
-  const canon = approvedCanon(project);
+  const canon = freshApprovedCanon(project);
   const canonBlock =
     canon.map((c) => `- [canon:${c.id}] (${c.kind}) ${c.statement}`).join("\n") ||
     "(승인된 canon이 아직 없음 — 명백한 자체 모순 위주로 검수)";
@@ -167,7 +167,7 @@ export function reviewMessages(project: Project, draftLabel: string, draft: stri
       role: "user" as const,
       content:
         `승인된 canon:\n${canonBlock}\n\n` +
-        `검수할 초안 "${draftLabel}":\n"""\n${draft.slice(0, 8000)}\n"""\n\n` +
+        `검수할 초안 "${draftLabel}":\n"""\n${draft}\n"""\n\n` +
         "이 초안을 canon과 대조해 검수하세요. 점검은 맞춤법·띄어쓰기·오탈자·비문 교정기가 아닙니다. " +
         "붙여 쓴 한글, 조사 호응, 가독성 교정은 내지 마세요. 가져오기 잔여처럼 보여도 작가가 보는 원고 그대로입니다. " +
         "특히 다음만 봅니다: " +
@@ -231,7 +231,7 @@ export function manuscriptAssistMessages(input: {
   before: string;
   after: string;
 }) {
-  const canon = approvedCanon(input.project);
+  const canon = freshApprovedCanon(input.project);
   const canonBlock = canon.map((c) => `- [${c.id}] ${c.statement}`).join("\n") || "(승인 설정 없음)";
   const alternativesRule =
     input.action === "diagnose" || input.action === "canon-check"
@@ -243,7 +243,8 @@ export function manuscriptAssistMessages(input: {
       content:
         SYSTEM_BASE +
         " 당신은 대필자가 아니라 웹소설 전문 편집자입니다. 선택되지 않은 문장을 다시 쓰거나 다음 내용을 창작하지 마세요. " +
-        "원작의 세계관, 설정, 사건, 인물 관계, 캐릭터 성격과 말투, 작가의 분위기를 보존하고 원문에 없는 복선·떡밥·정보를 추가하지 마세요.",
+        "원작의 세계관, 설정, 사건, 인물 관계, 캐릭터 성격과 말투, 작가의 분위기를 보존하고 원문에 없는 복선·떡밥·정보를 추가하지 마세요. " +
+        "고유명사·시점·말투·의미를 바꾸지 마세요. 대안이 원문을 지키지 못하면 빈 alternatives를 반환하세요.",
     },
     {
       role: "user" as const,

@@ -91,4 +91,36 @@ describe("POST manuscript analyze", () => {
     expect(body.project.manuscripts[0]).toMatchObject({ version: 2, content: afterConflict.manuscripts[0].content });
     expect(body.project.sources).toHaveLength(1);
   });
+
+  it("supersedes the previous analysis source and revalidates approved canon", async () => {
+    const initial = makeProject();
+    initial.sources = [{
+      id: "src-old",
+      lineageKey: "chapter:chapter-1",
+      label: "1화 · 분석본 v1",
+      kind: "manuscript",
+      text: initial.manuscripts[0].content,
+      state: "active",
+      createdAt: 1,
+      manuscriptChapterId: "chapter-1",
+      manuscriptVersion: 1,
+      spans: [{ id: "span-old", sourceId: "src-old", index: 0, start: 0, end: 4, text: "세린은", hash: "old1" }],
+    }];
+    initial.candidates = [extractedCandidate("span-old")];
+    initial.candidates[0].status = "approved";
+    initial.candidates[0].evidenceSourceIds = ["src-old"];
+    mocks.getProject.mockResolvedValue(initial);
+    mocks.runExtract.mockResolvedValue({ candidates: [extractedCandidate("span-new")], provider: "local", fallback: true });
+    mocks.saveProject.mockImplementation(async (project: Project) => project);
+
+    const response = await POST(new Request("http://atlas.test/api/atlas2/projects/project-1/manuscripts/chapter-1/analyze", { method: "POST" }), {
+      params: Promise.resolve({ id: "project-1", chapterId: "chapter-1" }),
+    });
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.project.sources.filter((item: { state?: string }) => item.state === "active")).toHaveLength(1);
+    expect(body.project.sources.find((item: { id: string }) => item.id === "src-old")?.state).toBe("superseded");
+    expect(body.project.candidates.find((item: { id: string }) => item.id === "candidate-1")?.status).toBe("needs_revalidation");
+    expect(body.revalidationCount).toBeGreaterThan(0);
+  });
 });
