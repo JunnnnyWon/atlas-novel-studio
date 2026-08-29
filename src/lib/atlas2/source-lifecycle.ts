@@ -248,6 +248,20 @@ export function softDeleteChapter(project: Project, chapterId: string): {
   return { ok: true, sourceIds, revalidationCount };
 }
 
+export function chapterDeleteImpact(project: Project, chapterId: string) {
+  const sourceIds = new Set(
+    project.sources
+      .filter((source) => source.manuscriptChapterId === chapterId)
+      .map((source) => source.id),
+  );
+  const sourceCount = project.sources.filter((source) => source.manuscriptChapterId === chapterId && isActiveSource(source)).length;
+  const canonCount = project.candidates.filter((candidate) => {
+    const evidenceIds = [...(candidate.evidenceSourceIds || []), ...candidate.evidence];
+    return evidenceIds.some((id) => sourceIds.has(id));
+  }).length;
+  return { sourceCount, canonCount };
+}
+
 export function restoreChapter(project: Project, chapterId: string): boolean {
   const chapter = project.manuscripts.find((item) => item.id === chapterId);
   if (!chapter?.deletedAt) return false;

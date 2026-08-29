@@ -8,11 +8,13 @@ import {
   CHAPTER_WORKFLOW_LABEL,
   CHAPTER_WORKFLOW_STATUSES,
   chapterListWindow,
+  dropIndexFromPointer,
   filterChapters,
 } from "@/lib/atlas2/chapter-workflow";
 import { chapterDeleteConfirmMessage, nextChapterIdAfterDelete } from "@/lib/atlas2/studio-copy";
 import { BatchImporter } from "./BatchImporter";
 import { client } from "./client";
+import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 
 export function ChapterList({
   project,
@@ -93,10 +95,27 @@ export function ChapterList({
 
   const dropOn = async (target: ManuscriptChapter) => {
     if (!draggingId || draggingId === target.id || readOnly) return;
-    const source = chapters.find((chapter) => chapter.id === draggingId);
+    const source = filtered.find((chapter) => chapter.id === draggingId) || chapters.find((chapter) => chapter.id === draggingId);
     setDraggingId(null);
     if (!source) return;
     await patchChapter(source, { order: target.order });
+  };
+
+  const mergeWithNext = async (chapter: ManuscriptChapter) => {
+    const next = filtered.find((item) => item.order === chapter.order + 1);
+    if (!next) {
+      flash("바로 다음 회차만 합칠 수 있습니다.", true);
+      return;
+    }
+    if (!window.confirm(`"${chapter.title}"와 "${next.title}"를 한 회차로 합칠까요?`)) return;
+    try {
+      const response = await client.mergeChapters(project.id, chapter.id, next.id);
+      const loaded = await client.getChapter(project.id, chapter.id);
+      setProject(mergeLoadedChapter(mergeProjectMetadata(project, response.project), loaded.chapter, false));
+      flash("이웃 회차를 합쳤습니다.");
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
   };
 
   return (
@@ -118,6 +137,12 @@ export function ChapterList({
         className="chapter-list-body"
         data-testid="chapter-list-body"
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          const index = dropIndexFromPointer(scrollTop, event.clientY, event.currentTarget.getBoundingClientRect().top, filtered.length);
+          const target = filtered[index];
+          if (target) void dropOn(target);
+        }}
       >
         <div style={{ height: windowed.height, position: "relative" }}>
           <div style={{ transform: `translateY(${windowed.offsetY}px)` }}>
@@ -166,6 +191,16 @@ export function ChapterList({
                     >
                       ×
                     </button>
+                    {filtered.some((item) => item.order === chapter.order + 1) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        data-testid="merge-next-chapter"
+                        onClick={() => void mergeWithNext(chapter)}
+                      >
+                        다음 회차와 합치기
+                      </button>
+                    )}
                   </>
                 )}
               </div>

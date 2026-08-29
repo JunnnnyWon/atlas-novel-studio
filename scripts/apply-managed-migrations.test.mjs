@@ -86,6 +86,31 @@ describe("managed migration runner", () => {
     });
   });
 
+  it("plans a single latest rollback without executing SQL", async () => {
+    const migrationsDir = await tempMigrations({
+      "0018_last.sql": "SELECT 1;"
+    });
+    const rollbacksDir = await tempMigrations({
+      "0017_first.sql": "DROP TABLE first;",
+      "0018_last.sql": "DROP TABLE last;"
+    });
+    let queryCount = 0;
+    const report = await applyManagedMigrations({
+      databaseUrl: "postgresql://writer:secret@db.example.com/atlas",
+      migrationsDir,
+      rollbacksDir,
+      rollback: true,
+      dryRun: true,
+      query: async () => {
+        queryCount += 1;
+        return { rows: [] };
+      }
+    });
+    expect(queryCount).toBe(0);
+    expect(report.status).toBe("rollback-planned");
+    expect(report.migrations).toEqual(["0018_last.sql"]);
+  });
+
   it("requires a PostgreSQL DATABASE_URL", async () => {
     await expect(applyManagedMigrations({ databaseUrl: "", migrationsDir: "db/migrations" }))
       .rejects.toThrow("DATABASE_URL is required");

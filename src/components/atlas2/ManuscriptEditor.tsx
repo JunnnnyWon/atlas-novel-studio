@@ -28,6 +28,7 @@ import {
   MANUSCRIPT_LINE_HEIGHT_OPTIONS,
   MANUSCRIPT_SIZE_OPTIONS,
   parseManuscriptLineHeight,
+  type NoteMarkRange,
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
@@ -407,6 +408,7 @@ export function ManuscriptEditor({
   highlightExcerpt,
   highlightHint,
   issues = [],
+  reviewId,
   onIssueJump,
 }: {
   project: Project;
@@ -425,6 +427,7 @@ export function ManuscriptEditor({
   highlightExcerpt?: string | null;
   highlightHint?: { start?: number; end?: number; chapterId?: string } | null;
   issues?: ReviewIssue[];
+  reviewId?: string;
   onIssueJump?: (issue: ReviewIssue) => void;
 }) {
   const requested = chapterId
@@ -449,6 +452,8 @@ export function ManuscriptEditor({
   const [formatOpen, setFormatOpen] = useState(false);
   const [issueFilter, setIssueFilter] = useState<"all" | ReviewIssue["category"]>("all");
   const [issueResolution, setIssueResolution] = useState<Record<string, ReviewIssue["resolution"]>>({});
+  const [noteMarks, setNoteMarks] = useState<NoteMarkRange[]>([]);
+  const noteMarksRef = useRef<NoteMarkRange[]>([]);
   const [applyUndo, setApplyUndo] = useState<{
     from: number;
     to: number;
@@ -472,7 +477,9 @@ export function ManuscriptEditor({
   const editorRef = useRef<Editor | null>(null);
   const assistAnchorRef = useRef<EditorSelection | null>(null);
 
-  const extensions = useMemo(() => createManuscriptEditorExtensions(), []);
+  const extensions = useMemo(() => createManuscriptEditorExtensions({
+    getNoteMarks: () => noteMarksRef.current,
+  }), []);
 
   useEffect(() => {
     setPaneWidth(readPaneSize(PANE_WIDTH_KEY, DEFAULT_PANE_WIDTH));
@@ -514,6 +521,12 @@ export function ManuscriptEditor({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  useEffect(() => {
+    noteMarksRef.current = noteMarks;
+    if (!editor) return;
+    editor.view.dispatch(editor.state.tr.setMeta("noteMarks", noteMarks.map((note) => note.id).join(",")));
+  }, [editor, noteMarks]);
 
   useEffect(() => {
     if (!editor) return;
@@ -610,6 +623,9 @@ export function ManuscriptEditor({
             serverTitle: error.serverChapter.title,
             serverContent: error.serverChapter.content,
             serverVersion: error.serverChapter.version,
+            localUpdatedAt: Date.now(),
+            serverUpdatedAt: error.serverChapter.updatedAt,
+            localDeviceId: atlasDeviceId(),
           });
           return null;
         }
@@ -717,6 +733,8 @@ export function ManuscriptEditor({
           serverTitle: titleRef.current,
           serverContent: contentRef.current,
           serverVersion: versionRef.current,
+          localUpdatedAt: draft.createdAt,
+          localDeviceId: draft.deviceId,
         });
         setSaveState("conflict");
       });
@@ -891,12 +909,13 @@ export function ManuscriptEditor({
       return;
     }
     try {
+      editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, alternative).run();
+      syncEditorSnapshot(editor);
       const response = await client.applyManuscriptAssist(project.id, active.id, {
         suggestionId: assist.snapshot.suggestionId,
         alternative,
+        contentRich: editor.getJSON() as ManuscriptRichContent,
       });
-      editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, alternative).run();
-      syncEditorSnapshot(editor);
       versionRef.current = response.chapter.version;
       setVersion(response.chapter.version);
       patchSavedChapter(active.id, response.chapter.version, response.chapter.updatedAt);
@@ -912,8 +931,44 @@ export function ManuscriptEditor({
       assistAnchorRef.current = null;
       flash("선택한 대안을 반영하고 복원 지점을 남겼어요.");
     } catch (error) {
+      editor.chain().focus().insertContentAt({ from: range.from, to: range.from + alternative.length }, assist.snapshot.selectedText).run();
+      syncEditorSnapshot(editor);
       flash((error as Error).message, true);
     }
+  };
+
+  const persistIssue = async (issue: ReviewIssue, resolution: NonNullable<ReviewIssue["resolution"]>) => {
+    setIssueResolution((current) => ({ ...current, [issue.id]: resolution }));
+    if (!reviewId) return;
+    try {
+      await client.patchReviewIssue(project.id, { reviewId, issueId: issue.id, resolution });
+      setProject({
+        ...project,
+        reviews: project.reviews.map((review) => (
+          review.id === reviewId
+            ? { ...review, issues: review.issues.map((item) => item.id === issue.id ? { ...item, resolution } : item) }
+            : review
+        )),
+      });
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
+  };
+
+  const applyIssueSuggestion = async (issue: ReviewIssue) => {
+    if (!editor || !issue.excerpt || !issue.suggestion) return;
+    const found = locateExcerpt(editorPlainText(editor), issue.excerpt, { start: issue.start, end: issue.end });
+    if (!found) {
+      flash("원문에서 해당 문장을 찾지 못했습니다.", true);
+      return;
+    }
+    focusPlainRange(editor, found.start, found.end);
+    const range = selectionFromEditor(editor);
+    if (!range) return;
+    editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, issue.suggestion).run();
+    syncEditorSnapshot(editor);
+    await saveNow({ checkpoint: "manual" });
+    await persistIssue(issue, "resolved");
   };
 
   const revisions = project.manuscriptRevisions
@@ -970,7 +1025,15 @@ export function ManuscriptEditor({
           project.id,
           conflict.recoveryDraftId,
           resolution,
-          resolution === "merged" ? { title: conflict.localTitle, content: merged || conflict.localContent } : undefined,
+          resolution === "use-server"
+            ? undefined
+            : {
+              title: conflict.localTitle,
+              content: merged || conflict.localContent,
+          contentRich: resolution === "merged"
+            ? initialTipTapDoc(merged || conflict.localContent)
+            : contentRichRef.current,
+            },
         );
         if (result.chapter) {
           versionRef.current = result.chapter.version;
@@ -1017,8 +1080,24 @@ export function ManuscriptEditor({
             </div>
           </div>
           <div className="manuscript-pane-host">
-            {issues.length > 0 && (
+            {(issues.length > 0 || noteMarks.length > 0) && (
               <aside className="manuscript-gutter" aria-label="점검 표시">
+                {noteMarks.map((note) => (
+                  <button
+                    key={note.id}
+                    type="button"
+                    className="gutter-mark"
+                    data-testid="note-gutter-anchor"
+                    onClick={() => {
+                      if (!editor) return;
+                      focusPlainRange(editor, note.start, note.end);
+                    }}
+                  >
+                    {note.kind === "suggestion" ? "제안" : "댓글"}
+                  </button>
+                ))}
+                {issues.length > 0 && (
+                  <>
                 <div className="segmented-control" aria-label="점검 필터">
                   <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
                   {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
@@ -1028,7 +1107,10 @@ export function ManuscriptEditor({
                   ))}
                 </div>
                 {(issueFilter === "all" ? issues : issues.filter((issue) => issue.category === issueFilter))
-                  .filter((issue) => (issueResolution[issue.id] || issue.resolution) !== "ignored" && (issueResolution[issue.id] || issue.resolution) !== "resolved")
+                  .filter((issue) => {
+                    const resolution = issueResolution[issue.id] || issue.resolution;
+                    return resolution !== "ignored" && resolution !== "resolved" && resolution !== "reported";
+                  })
                   .map((issue) => (
                     <div key={issue.id} className="gutter-item">
                     <button
@@ -1043,12 +1125,20 @@ export function ManuscriptEditor({
                     >
                       {issue.title}
                     </button>
+                    {issue.evidence.length > 0 && <p className="dock-note">근거 {issue.evidence.length}개</p>}
+                    {issue.suggestion && <p className="s suggestion-text">→ {issue.suggestion}</p>}
                     <div className="gutter-actions">
-                      <button type="button" className="text-command" onClick={() => setIssueResolution((current) => ({ ...current, [issue.id]: "ignored" }))}>무시</button>
-                      <button type="button" className="text-command" onClick={() => setIssueResolution((current) => ({ ...current, [issue.id]: "resolved" }))}>해결됨</button>
+                      {issue.suggestion && (
+                        <button type="button" className="text-command" onClick={() => void applyIssueSuggestion(issue)}>적용</button>
+                      )}
+                      <button type="button" className="text-command" onClick={() => void persistIssue(issue, "ignored")}>무시</button>
+                      <button type="button" className="text-command" onClick={() => void persistIssue(issue, "resolved")}>해결됨</button>
+                      <button type="button" className="text-command" onClick={() => void persistIssue(issue, "reported")}>잘못된 지적 신고</button>
                     </div>
                     </div>
                   ))}
+                  </>
+                )}
               </aside>
             )}
             <div
@@ -1171,6 +1261,28 @@ export function ManuscriptEditor({
               selection={selection ? { start: selection.start, end: selection.end, text: selection.text } : null}
               canAccept={!readOnly}
               flash={flash}
+              onNotesChange={(notes) => setNoteMarks(notes.map((note) => ({
+                id: note.id,
+                start: note.start,
+                end: note.end,
+                kind: note.kind,
+              })))}
+              onJumpToNote={(note) => {
+                if (!editor) return;
+                const found = locateExcerpt(editorPlainText(editor), note.selectedText, { start: note.start, end: note.end });
+                if (found) focusPlainRange(editor, found.start, found.end);
+              }}
+              onPrepareAccept={async (note) => {
+                if (!editor) return null;
+                const found = locateExcerpt(editorPlainText(editor), note.selectedText, { start: note.start, end: note.end });
+                if (!found) return null;
+                focusPlainRange(editor, found.start, found.end);
+                const range = selectionFromEditor(editor);
+                if (!range) return null;
+                editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, note.body).run();
+                syncEditorSnapshot(editor);
+                return { contentRich: editor.getJSON() as ManuscriptRichContent, content: editorPlainText(editor) };
+              }}
               onAccepted={() => {
                 void client.getChapter(project.id, active.id).then((response) => loadChapter(response.chapter));
               }}

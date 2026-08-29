@@ -49,7 +49,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const scope = body.scope || defaultAskScope(current?.order);
   const parent = body.parentAnswerId ? project.answers.find((item) => item.id === body.parentAnswerId) : undefined;
   const threadId = body.threadId || parent?.threadId || newId("thread");
-  const scoped = scopedProjectForAsk(project, scope);
+  const scoped = scopedProjectForAsk(project, scope, question);
   const run = await runContext(scoped, question);
   const answer: ContextAnswer = {
     id: newId("ans"),

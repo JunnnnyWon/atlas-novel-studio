@@ -16,6 +16,7 @@ import {
 import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme, FE15 } from "@/lib/atlas2/studio-copy";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
+import { chapterDeleteImpact } from "@/lib/atlas2/source-lifecycle";
 import { writeLastStudio } from "@/lib/atlas2/last-studio";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ChapterList } from "./ChapterList";
@@ -57,6 +58,7 @@ export function Studio() {
   const [isDesktop, setIsDesktop] = useState(true);
   const [coarsePointer, setCoarsePointer] = useState(false);
   const overviewKickRef = useRef<string | null>(null);
+  const overviewDirtyRef = useRef(false);
 
   const flash = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
@@ -102,6 +104,9 @@ export function Studio() {
     if (!search.panel) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (search.panel === "overview" && overviewDirtyRef.current) {
+        if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
+      }
       const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
       window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
       if (pushed) router.back();
@@ -249,6 +254,9 @@ export function Studio() {
   const showDockSheet = showDock && Boolean(search.panel);
 
   const setPanel = (panel: DockPanel | null) => {
+    if (search.panel === "overview" && panel !== "overview" && overviewDirtyRef.current) {
+      if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
+    }
     if (!panel && search.panel) {
       const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
       window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
@@ -361,6 +369,7 @@ export function Studio() {
               setProject={commitProject}
               panel={search.panel}
               onPanel={setPanel}
+              onOverviewDirtyChange={(dirty) => { overviewDirtyRef.current = dirty; }}
               busy={busy}
               setBusy={setBusy}
               flash={flash}
@@ -409,6 +418,7 @@ export function Studio() {
               highlightExcerpt={highlightExcerpt}
               highlightHint={highlightHint}
               issues={(project.reviews.find((review) => review.chapterId === requestedChapterId) || project.reviews[0])?.issues || []}
+              reviewId={(project.reviews.find((review) => review.chapterId === requestedChapterId) || project.reviews[0])?.id}
               onIssueJump={(issue) => {
                 setHighlightExcerpt(issue.excerpt?.slice(0, 80) || null);
                 setHighlightHint({ start: issue.start, end: issue.end, chapterId: requestedChapterId || undefined });
@@ -455,7 +465,18 @@ export function Studio() {
                 <div className="bible-item" key={chapter.id}>
                   <div className="t">{chapter.title}</div>
                   {!readOnly && (
+                    <>
                     <button className="btn btn-sm" onClick={() => void client.restoreChapter(project.id, chapter.id).then((response) => { setProject(mergeProjectMetadata(project, response.project)); flash("회차를 되돌렸습니다."); }).catch((error) => flash(error.message, true))}>되돌리기</button>
+                    <button className="btn btn-sm btn-ghost" data-testid="permanent-delete-chapter" onClick={() => {
+                      const impact = chapterDeleteImpact(project, chapter.id);
+                      if (!window.confirm(`영구 삭제하면 복구할 수 없습니다. 분석본 ${impact.sourceCount}개, 설정 ${impact.canonCount}개가 영향받습니다. 계속할까요?`)) return;
+                      if (!window.confirm("한 번 더 확인합니다. 이 회차를 영구 삭제할까요?")) return;
+                      void client.deleteChapter(project.id, chapter.id, { permanent: true }).then((response) => {
+                        setProject(mergeProjectMetadata(project, response.project));
+                        flash("회차를 영구 삭제했습니다.");
+                      }).catch((error) => flash(error.message, true));
+                    }}>영구 삭제</button>
+                    </>
                   )}
                 </div>
               ))}

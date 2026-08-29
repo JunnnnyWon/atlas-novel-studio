@@ -143,6 +143,7 @@ export function contextMessages(
         `작가 질문: "${question}"\n\n` +
         `아래는 이 작품의 근거입니다.\n[작품 개요]\n${overviewBlock}\n\n[승인 설정]\n${canonBlock}\n\n[자료 근거]\n${spanBlock}\n\n` +
         "저장된 개요와 원고는 작가가 준 자료입니다. 승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요. " +
+        "인물 질문이거나 관계 질문이면 회차 시점의 knowledge·relationship 설정을 다른 설정보다 먼저 쓰세요. " +
         "근거에 없는 사실은 단정하지 말고, 불확실하면 uncertainty에 적으세요. " +
         "답변에 사용한 근거의 id를 citations에 넣습니다. 개요를 썼으면 id는 overview 입니다. 다음 JSON만 반환하세요:\n" +
         `{

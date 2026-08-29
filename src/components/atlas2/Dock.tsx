@@ -8,7 +8,7 @@ import { Coord, Head, KindBadge, ProviderTag, fallbackNotice } from "./studio-sh
 import { client } from "./client";
 import { useEffect, useMemo, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
-import { approvedCanonAt } from "@/lib/atlas2/temporal-canon";
+import { approvedCanonAt, knowledgeSlice, relationshipSlice } from "@/lib/atlas2/temporal-canon";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
 import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
@@ -74,6 +74,7 @@ export function Dock({
   draft,
   onOpenSources,
   onJumpToCitation,
+  onOverviewDirtyChange,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -86,6 +87,7 @@ export function Dock({
   draft: LiveDraft | null;
   onOpenSources: () => void;
   onJumpToCitation?: (citation: ContextCitation) => void;
+  onOverviewDirtyChange?: (dirty: boolean) => void;
 }) {
   return (
     <section className="studio-dock-sheet" aria-label="곁창">
@@ -93,7 +95,7 @@ export function Dock({
         {panel === "canon" && <BiblePanel project={project} setProject={setProject} flash={flash} readOnly={readOnly} onOpenSources={onOpenSources} />}
         {panel === "ask" && <AskPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onJumpToCitation={onJumpToCitation} currentChapterId={draft?.chapterId} />}
         {panel === "review" && <ReviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} draft={draft} readOnly={readOnly} onJumpToCitation={onJumpToCitation} />}
-        {panel === "overview" && <OverviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onCloseRequest={() => onPanel(null)} />}
+        {panel === "overview" && <OverviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onCloseRequest={() => onPanel(null)} onDirtyChange={onOverviewDirtyChange} />}
       </div>
     </section>
   );
@@ -200,6 +202,9 @@ function BiblePanel({
                 <option key={chapter.id} value={chapter.order}>{chapter.title} 기준</option>
               ))}
             </select>
+            {typeof throughOrder === "number" && (
+              <p className="dock-note">이 회차 기준 지식 {knowledgeSlice(project, { throughChapterOrder: throughOrder }).length} · 관계 {relationshipSlice(project, throughOrder).length}</p>
+            )}
             <div className="segmented-control bible-filters" aria-label="설정 종류 필터">{kinds.map((item) => <button key={item.key} aria-pressed={kind === item.key} onClick={() => setKind(item.key)}>{item.label}</button>)}</div>
           </div>
           {groups.length === 0 ? <div className="empty-note">검색 조건에 맞는 설정이 없습니다.</div> : (
@@ -211,6 +216,13 @@ function BiblePanel({
                     <div className="bible-fact" key={candidate.id}>
                       <div className="cand-head"><KindBadge kind={candidate.kind} /></div>
                       <p>{candidate.statement}</p>
+                      {candidate.supersedesCanonId && (
+                        <p className="dock-note">
+                          {project.candidates.find((item) => item.id === candidate.supersedesCanonId)?.title || "이전 설정"}
+                          {" → "}
+                          {candidate.title}
+                        </p>
+                      )}
                       {candidate.tags.length > 0 && <div className="tag-list">{candidate.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>}
                       {candidate.evidence.length > 0 && <button className="text-command" onClick={() => setEvidenceId((value) => value === candidate.id ? null : candidate.id)}>{evidenceId === candidate.id ? "근거 접기" : `출처 ${candidate.evidence.length}개`}</button>}
                       {evidenceId === candidate.id && <div className="cite-list">{candidate.evidence.map((id) => { const hit = spanIndex.get(id); return hit ? <div className="cite" key={id}><Coord>{sourceRef(spanIndex, id)}</Coord><span className="txt">{hit.span.text}</span></div> : null; })}</div>}
@@ -518,7 +530,7 @@ function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: Context
   );
 }
 
-function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, onCloseRequest }: {
+function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, onCloseRequest, onDirtyChange }: {
   project: Project;
   setProject: (project: Project) => void;
   busy: string | null;
@@ -526,6 +538,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
   flash: (message: string, error?: boolean) => void;
   readOnly: boolean;
   onCloseRequest?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const initial = project.creationMode === "manuscript" && project.overviewStatus === "suggested" && project.overviewSuggestion
     ? project.overviewSuggestion
@@ -551,9 +564,9 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
   });
   const currentSnapshot = JSON.stringify({ title, genre, logline, premise, toneTags, characters, episodeSeeds, styleGuide: styleGuideText });
   const dirty = currentSnapshot !== savedSnapshot;
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
   const requestClose = () => {
-    if (dirty && !window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
     onCloseRequest?.();
   };
   const staleSuggestion = Boolean(project.overviewSuggestion?.sourceChapters.some((source) => {
@@ -644,7 +657,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
         </section>
       )}
       <section className="panel section-stack panel-v2">
-        <div className="field-group"><label className="label">작품 제목</label><input className="field" value={title} onChange={(event) => setTitle(event.target.value)} disabled={readOnly} /></div>
+        <div className="field-group"><label className="label">작품 제목</label><input className="field" value={title} onChange={(event) => setTitle(event.target.value)} disabled={readOnly} aria-label="작품 제목" /></div>
         <div className="field-group"><label className="label">장르</label><input className="field" value={genre} onChange={(event) => setGenre(event.target.value)} disabled={readOnly} /></div>
         <div className="field-group"><label className="label">한 줄 소개</label><textarea className="field compact-textarea" value={logline} onChange={(event) => setLogline(event.target.value)} disabled={readOnly} /></div>
         <div className="field-group"><label className="label">작품 전제</label><textarea className="field" value={premise} onChange={(event) => setPremise(event.target.value)} disabled={readOnly} /></div>

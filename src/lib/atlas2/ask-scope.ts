@@ -1,6 +1,6 @@
 import { withAskRetrievalSources } from "./ask-grounding";
 import { visibleChapters } from "./source-lifecycle";
-import { approvedCanonAt, canonSupersededAt, canonValidAt } from "./temporal-canon";
+import { approvedCanonAt, canonSupersededAt, canonValidAt, knowledgeSlice, relationshipSlice } from "./temporal-canon";
 import type { ContextAnswer, Project } from "./types";
 
 export type AskScopeInput = NonNullable<ContextAnswer["scope"]>;
@@ -13,7 +13,33 @@ export function defaultAskScope(currentChapterOrder?: number): AskScopeInput {
   };
 }
 
-export function scopedProjectForAsk(project: Project, scope?: AskScopeInput | null): Project {
+export function characterIdForQuestion(project: Project, question?: string): string | undefined {
+  if (!question?.trim()) return undefined;
+  const names = [
+    ...project.characters.map((character) => character.name),
+    ...project.candidates.filter((candidate) => candidate.kind === "character").map((candidate) => candidate.title),
+  ]
+    .filter((name): name is string => Boolean(name && name.trim()))
+    .sort((left, right) => right.length - left.length);
+  return names.find((name) => question.includes(name));
+}
+
+export function preferredCanonForAsk(project: Project, throughChapterOrder?: number, question?: string) {
+  if (typeof throughChapterOrder !== "number") return [];
+  const characterId = characterIdForQuestion(project, question);
+  const knowledge = knowledgeSlice(project, { throughChapterOrder, characterId });
+  const relationships = relationshipSlice(project, throughChapterOrder);
+  const seen = new Set<string>();
+  const preferred = [];
+  for (const candidate of [...knowledge, ...relationships]) {
+    if (seen.has(candidate.id)) continue;
+    seen.add(candidate.id);
+    preferred.push(candidate);
+  }
+  return preferred;
+}
+
+export function scopedProjectForAsk(project: Project, scope?: AskScopeInput | null, question?: string): Project {
   const live = visibleChapters(project);
   let allowed = live;
   if (typeof scope?.throughChapterOrder === "number") {
@@ -30,13 +56,19 @@ export function scopedProjectForAsk(project: Project, scope?: AskScopeInput | nu
     return allowedIds.has(source.manuscriptChapterId);
   });
   const through = scope?.throughChapterOrder;
-  const candidates = scope?.includePlannedCanon
+  let candidates = scope?.includePlannedCanon
     ? project.candidates.filter((candidate) => (
       candidate.status !== "retired"
       && canonValidAt(candidate, through)
       && !canonSupersededAt(candidate, through, project.candidates)
     ))
     : approvedCanonAt(project, through);
+  const preferred = preferredCanonForAsk(project, through, question);
+  if (preferred.length) {
+    const preferredIds = new Set(preferred.map((candidate) => candidate.id));
+    const rest = candidates.filter((candidate) => candidate.kind !== "knowledge" && candidate.kind !== "relationship" && !preferredIds.has(candidate.id));
+    candidates = [...preferred, ...rest];
+  }
   return { ...project, manuscripts, sources, candidates };
 }
 

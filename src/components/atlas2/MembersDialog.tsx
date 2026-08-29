@@ -82,7 +82,7 @@ export function MembersDialog({
           <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
         </div>
         {!enabled ? (
-          <p className="dock-note">멤버는 서버 작품에서만 초대하고 역할을 바꿀 수 있습니다. 지금 이 작업실은 파일로 저장된 작품입니다.</p>
+          <p className="dock-note">멤버는 서버 작품에서만 초대하고 역할을 바꿀 수 있습니다. 지금 이 작업실은 파일로 저장된 작품입니다. 실시간으로 같은 원고를 함께 고치는 기능은 이 버전 범위가 아닙니다.</p>
         ) : (
           <>
             {canAdmin && (

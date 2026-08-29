@@ -42,9 +42,9 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const editor1 = page.locator("#manuscript-editor [contenteditable='true']").first();
     await editor1.click();
     await page.keyboard.type(" 내쪽");
-    await expect(page.getByRole("dialog", { name: "충돌 해결 필요" })).toBeVisible({ timeout: 12_000 });
+    await expect(page.getByRole("dialog", { name: "다른 창에서 같은 회차가 수정되었습니다" })).toBeVisible({ timeout: 12_000 });
     await page.getByRole("button", { name: "내 수정본 유지" }).click();
-    await expect(page.getByRole("dialog", { name: "충돌 해결 필요" })).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("dialog", { name: "다른 창에서 같은 회차가 수정되었습니다" })).toHaveCount(0, { timeout: 10_000 });
     void url;
   });
 

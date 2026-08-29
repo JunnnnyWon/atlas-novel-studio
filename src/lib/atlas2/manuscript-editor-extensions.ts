@@ -1,4 +1,7 @@
 import { Extension } from "@tiptap/core";
+import type { Node as PmNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import FontFamily from "@tiptap/extension-font-family";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
@@ -135,7 +138,59 @@ export function parseManuscriptLineHeight(value: string): string | null {
   return String(Number((Math.round(numeric * 100) / 100).toFixed(2)));
 }
 
-export function createManuscriptEditorExtensions() {
+export type NoteMarkRange = {
+  id: string;
+  start: number;
+  end: number;
+  kind: "comment" | "suggestion";
+};
+
+const NOTE_MARKS_KEY = new PluginKey("noteMarks");
+
+/** Smallest ProseMirror position whose plain text length (block sep = \\n) is `offset`. */
+export function plainOffsetToPmPos(doc: PmNode, offset: number, blockSeparator = "\n"): number {
+  const target = Math.max(0, offset);
+  let lo = 0;
+  let hi = doc.content.size;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const length = doc.textBetween(0, mid, blockSeparator).length;
+    if (length < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function noteMarksExtension(getNotes: () => NoteMarkRange[]) {
+  return Extension.create({
+    name: "noteMarks",
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          key: NOTE_MARKS_KEY,
+          props: {
+            decorations(state) {
+              const decorations: Decoration[] = [];
+              for (const note of getNotes()) {
+                if (note.end <= note.start) continue;
+                const from = plainOffsetToPmPos(state.doc, note.start);
+                const to = plainOffsetToPmPos(state.doc, note.end);
+                if (to <= from) continue;
+                decorations.push(Decoration.inline(from, to, {
+                  class: note.kind === "suggestion" ? "note-mark note-mark-suggestion" : "note-mark",
+                  "data-note-id": note.id,
+                }));
+              }
+              return DecorationSet.create(state.doc, decorations);
+            },
+          },
+        }),
+      ];
+    },
+  });
+}
+
+export function createManuscriptEditorExtensions(options?: { getNoteMarks?: () => NoteMarkRange[] }) {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -151,5 +206,6 @@ export function createManuscriptEditorExtensions() {
     LineHeight,
     ParagraphIndent,
     TextAlign.configure({ types: ["paragraph"] }),
+    ...(options?.getNoteMarks ? [noteMarksExtension(options.getNoteMarks)] : []),
   ];
 }

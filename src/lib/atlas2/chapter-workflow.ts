@@ -53,3 +53,16 @@ export function chapterListWindow<T>(chapters: T[], scrollTop: number, viewportH
   const end = Math.min(chapters.length, start + visible);
   return { start, end, offsetY: start * rowHeight, height: chapters.length * rowHeight };
 }
+
+/** Map a pointer Y on a virtualized list to a full-list index, including rows scrolled out of view. */
+export function dropIndexFromPointer(
+  scrollTop: number,
+  clientY: number,
+  listTop: number,
+  count: number,
+  rowHeight = CHAPTER_ROW_HEIGHT_PX,
+) {
+  if (count <= 0) return 0;
+  const y = scrollTop + (clientY - listTop);
+  return Math.max(0, Math.min(count - 1, Math.floor(y / rowHeight)));
+}

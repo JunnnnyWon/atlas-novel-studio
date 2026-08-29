@@ -132,5 +132,6 @@ describe("contextMessages", () => {
     expect(user).toContain("[작품 개요]");
     expect(user).toContain("왕관을 잃은 한서아");
     expect(user).toContain("승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요");
+    expect(user).toContain("knowledge·relationship");
   });
 });

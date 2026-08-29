@@ -2177,6 +2177,8 @@ textarea.field { min-height: 120px; line-height: var(--leading-body); }
 .chapter-item-row { display: flex; align-items: center; gap: 4px; }
 .manuscript-gutter { width: 9rem; border-right: 1px solid var(--line); padding: var(--space-2); display: flex; flex-direction: column; gap: 4px; overflow: auto; }
 .gutter-mark { text-align: left; font-size: var(--text-2xs); border: 0; background: var(--ink-3); padding: 4px 6px; border-radius: var(--r-md); cursor: pointer; }
+.note-mark { background: var(--verdigris-glow); box-shadow: inset 0 -2px 0 var(--verdigris); }
+.note-mark-suggestion { background: color-mix(in srgb, var(--amber) 22%, transparent); box-shadow: inset 0 -2px 0 var(--amber); }
 .gutter-critical { border-left: 3px solid #c45c26; }
 .gutter-warning { border-left: 3px solid #c9a227; }
 .toolbar-popover { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; padding-top: var(--space-2); }
