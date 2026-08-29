@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { BETA_OK, FIXTURE, createProjectViaApi, openStudio, unlock } from "./helpers";
+import { BETA_OK, FIXTURE, createProjectViaApi, openStudio, selectAllManuscript, unlock } from "./helpers";
 
 test.describe("ATLAS R1 Playwright 14", () => {
   test("1. 잘못된 베타 코드는 gate를 유지하고 오류를 보여 준다", async ({ page }) => {
@@ -52,8 +52,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}선택 문장 하나. 다른 문장 둘.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
-    await editor.click();
-    await page.keyboard.press("ControlOrMeta+A");
+    await selectAllManuscript(page);
     await page.getByRole("button", { name: "문장 다듬기" }).click();
     await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
     await editor.click({ position: { x: 8, y: 8 } });
@@ -65,8 +64,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}적용할 문장.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
-    await editor.click();
-    await page.keyboard.press("ControlOrMeta+A");
+    await selectAllManuscript(page);
     await page.getByRole("button", { name: "문장 다듬기" }).click();
     await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ }).click();

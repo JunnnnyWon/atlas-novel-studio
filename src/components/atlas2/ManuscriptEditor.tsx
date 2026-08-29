@@ -470,6 +470,15 @@ export function ManuscriptEditor({
 
   useEffect(() => {
     if (!editor) return;
+    const selectAll = () => {
+      editor.chain().focus().selectAll().run();
+    };
+    window.addEventListener("atlas:select-all", selectAll);
+    return () => window.removeEventListener("atlas:select-all", selectAll);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
     const dom = editor.view.dom;
     const onCompositionStart = () => setComposing(true);
     const onCompositionEnd = () => {
