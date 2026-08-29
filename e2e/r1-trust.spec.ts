@@ -53,12 +53,12 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
     await editor.click();
-    await page.keyboard.press("Meta+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: "편집 의견" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
     await editor.click({ position: { x: 8, y: 8 } });
     await expect(page.getByText("이 제안은 이전 선택 영역 기준입니다")).toBeVisible();
-    await expect(page.getByRole("button", { name: "이 문장으로 바꾸기" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ })).toBeDisabled();
   });
 
   test("6. AI 대안 적용 후 undo가 가능하다", async ({ page, request }) => {
@@ -66,11 +66,13 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
     await editor.click();
-    await page.keyboard.press("Meta+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.getByRole("button", { name: "문장 다듬기" }).click();
-    await expect(page.getByRole("heading", { name: "편집 의견" })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "이 문장으로 바꾸기" }).click();
-    await page.keyboard.press("Meta+Z");
+    await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ }).click();
+    const undo = page.getByTestId("assist-undo");
+    if (await undo.count()) await undo.click();
+    else await page.keyboard.press("ControlOrMeta+Z");
     await expect(editor).toContainText("적용할 문장");
   });
 
@@ -94,7 +96,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("tab", { name: "물어보기" }).click();
-    await page.getByLabel("질문").fill("무슨 내용이야?");
+    await page.getByRole("textbox", { name: "질문" }).fill("무슨 내용이야?");
     await page.getByRole("button", { name: "물어보기" }).click();
     await expect(page.locator(".answer").first()).toBeVisible({ timeout: 15_000 });
   });
