@@ -195,7 +195,7 @@ export function ProjectManager({
             >
               {continueProject.recentChapterTitle || "최근 회차"} {FE15.continueWriting}
             </button>
-            <span className="empty-note">{continueProject.title}</span>
+            <span className="continue-banner-meta">{continueProject.title}</span>
           </section>
         )}
 
@@ -229,34 +229,34 @@ export function ProjectManager({
                   <div className="recent-card-actions">
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => onContinue(project)}>{FE15.continueWriting}</button>
                     <button type="button" className="btn btn-sm" onClick={() => onOpen(project.id)}>{FE15.manageWork}</button>
-                    {(!project.role || project.role === "owner") && (
-                      <>
-                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmArchive(project)} disabled={!!busy}>{FE15.archive}</button>
-                        <label className="btn btn-sm btn-ghost">
-                          JSON으로 덮어쓰기
-                          <input
-                            type="file"
-                            accept="application/json,.json"
-                            hidden
-                            aria-label={`${project.title} JSON 덮어쓰기`}
-                            onChange={(event) => {
-                              const file = event.target.files?.[0];
-                              event.target.value = "";
-                              if (!file) return;
-                              if (!window.confirm(`"${project.title}" 작품을 이 JSON 백업으로 덮어쓸까요? 현재 원고는 백업 내용으로 바뀝니다.`)) return;
-                              void file.text().then((text) => {
-                                try {
-                                  onOverwriteFromBackup(project.id, JSON.parse(text));
-                                } catch {
-                                  window.alert("JSON 파일을 읽지 못했습니다.");
-                                }
-                              });
-                            }}
-                          />
-                        </label>
-                      </>
-                    )}
                   </div>
+                  {(!project.role || project.role === "owner") && (
+                    <div className="recent-card-secondary">
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => confirmArchive(project)} disabled={!!busy}>{FE15.archive}</button>
+                      <label className="btn btn-sm btn-ghost">
+                        JSON으로 덮어쓰기
+                        <input
+                          type="file"
+                          accept="application/json,.json"
+                          hidden
+                          aria-label={`${project.title} JSON 덮어쓰기`}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (!file) return;
+                            if (!window.confirm(`"${project.title}" 작품을 이 JSON 백업으로 덮어쓸까요? 현재 원고는 백업 내용으로 바뀝니다.`)) return;
+                            void file.text().then((text) => {
+                              try {
+                                onOverwriteFromBackup(project.id, JSON.parse(text));
+                              } catch {
+                                window.alert("JSON 파일을 읽지 못했습니다.");
+                              }
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>

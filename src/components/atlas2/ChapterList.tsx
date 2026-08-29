@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChapterWorkflowStatus, ManuscriptChapter, Project } from "@/lib/atlas2/types";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
 import {
@@ -42,10 +42,22 @@ export function ChapterList({
   const [query, setQuery] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [viewportHeight, setViewportHeight] = useState(480);
+  const listBodyRef = useRef<HTMLDivElement>(null);
 
   const chapters = visibleChapters(project);
   const filtered = useMemo(() => filterChapters(chapters, { status, query }), [chapters, query, status]);
-  const windowed = chapterListWindow(filtered, scrollTop, 480);
+  const windowed = chapterListWindow(filtered, scrollTop, viewportHeight);
+
+  useEffect(() => {
+    const node = listBodyRef.current;
+    if (!node) return;
+    const sync = () => setViewportHeight(Math.max(node.clientHeight, CHAPTER_ROW_HEIGHT_PX));
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (chapters.length === 0) setImporterOpen(true);
@@ -134,6 +146,7 @@ export function ChapterList({
         </select>
       </div>
       <div
+        ref={listBodyRef}
         className="chapter-list-body"
         data-testid="chapter-list-body"
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
@@ -194,11 +207,13 @@ export function ChapterList({
                     {filtered.some((item) => item.order === chapter.order + 1) && (
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost"
+                        className="btn btn-sm btn-ghost chapter-item-merge"
                         data-testid="merge-next-chapter"
+                        title="다음 회차와 합치기"
+                        aria-label="다음 회차와 합치기"
                         onClick={() => void mergeWithNext(chapter)}
                       >
-                        다음 회차와 합치기
+                        합치기
                       </button>
                     )}
                   </>

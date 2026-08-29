@@ -227,6 +227,7 @@ function ManuscriptToolbar({
   const currentSize = editor.getAttributes("textStyle").fontSize || "20px";
 
   return (
+    <div className="manuscript-toolbar-host">
     <div className="manuscript-toolbar" role="toolbar" aria-label="원고 도구" data-testid="primary-toolbar">
       <div className="manuscript-toolbar-group" aria-label="편집">
         <button type="button" className="icon-command" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
@@ -241,6 +242,7 @@ function ManuscriptToolbar({
       <button type="button" className="btn btn-sm" disabled={readOnly} onClick={onManualSave}>저장 지점</button>
       <button type="button" className="btn btn-sm" aria-expanded={displayOpen} onClick={onToggleDisplay}>표시 설정</button>
       <button type="button" className="btn btn-sm" aria-expanded={formatOpen} onClick={onToggleFormat}>서식</button>
+    </div>
       {displayOpen && (
         <div className="toolbar-popover" role="dialog" aria-label="표시 설정">
           <label className="manuscript-toolbar-field">
@@ -1079,6 +1081,18 @@ export function ManuscriptEditor({
               <span className={`save-state save-indicator-v2 ${saveState}`}>{saveLabel}</span>
             </div>
           </div>
+          {issues.length > 0 && (
+            <div className="issue-filter-bar">
+              <div className="segmented-control" aria-label="점검 필터">
+                <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
+                {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
+                  <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
+                    {category === "continuity" ? "연속" : category === "knowledge" ? "지식" : category === "style" ? "문체" : category === "unsupported" ? "근거" : "관계"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="manuscript-pane-host">
             {(issues.length > 0 || noteMarks.length > 0) && (
               <aside className="manuscript-gutter" aria-label="점검 표시">
@@ -1096,16 +1110,6 @@ export function ManuscriptEditor({
                     {note.kind === "suggestion" ? "제안" : "댓글"}
                   </button>
                 ))}
-                {issues.length > 0 && (
-                  <>
-                <div className="segmented-control" aria-label="점검 필터">
-                  <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
-                  {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
-                    <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
-                      {category === "continuity" ? "연속" : category === "knowledge" ? "지식" : category === "style" ? "문체" : category === "unsupported" ? "근거" : "관계"}
-                    </button>
-                  ))}
-                </div>
                 {(issueFilter === "all" ? issues : issues.filter((issue) => issue.category === issueFilter))
                   .filter((issue) => {
                     const resolution = issueResolution[issue.id] || issue.resolution;
@@ -1137,8 +1141,6 @@ export function ManuscriptEditor({
                     </div>
                     </div>
                   ))}
-                  </>
-                )}
               </aside>
             )}
             <div

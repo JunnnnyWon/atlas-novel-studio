@@ -162,7 +162,7 @@ export default function ProjectsWorkspace() {
   }, [flash, openProject, refreshRecents]);
 
   if (session.authMode === "loading") {
-    return <div className="home" data-testid="auth-loading" />;
+    return <div className="studio-boot" data-testid="auth-loading">작품 목록을 여는 중</div>;
   }
 
   if (session.authMode === "error") {

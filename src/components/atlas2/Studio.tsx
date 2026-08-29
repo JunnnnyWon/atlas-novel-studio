@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
 import { client, collectCursorPages } from "./client";
@@ -55,10 +55,11 @@ export function Studio() {
   const [highlightHint, setHighlightHint] = useState<{ start?: number; end?: number; chapterId?: string } | null>(null);
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [showTip, setShowTip] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(true);
+  const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
   const [coarsePointer, setCoarsePointer] = useState(false);
   const overviewKickRef = useRef<string | null>(null);
   const overviewDirtyRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const flash = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
@@ -89,6 +90,25 @@ export function Studio() {
     };
   }, []);
 
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const topbar = root.querySelector(".studio-topbar");
+      const tabs = root.querySelector(".studio-dock-tabs");
+      const height = (topbar?.getBoundingClientRect().height || 0) + (tabs?.getBoundingClientRect().height || 0);
+      root.style.setProperty("--studio-chrome-h", `${Math.round(height)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [project, workMenu, chapterMenu, search.focus]);
+
   const go = useCallback((
     next: { chapterId?: string | null; search?: Partial<StudioSearch> },
     mode: "push" | "replace" = "replace"
@@ -115,6 +135,27 @@ export function Studio() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [go, projectId, router, search.panel]);
+
+  useEffect(() => {
+    if (!workMenu && !chapterMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest(".studio-popover, .chapter-switcher, [aria-expanded='true']")) return;
+      setWorkMenu(false);
+      setChapterMenu(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setWorkMenu(false);
+      setChapterMenu(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [chapterMenu, workMenu]);
 
   useEffect(() => {
     if (!session.canAccess) return;
@@ -249,11 +290,13 @@ export function Studio() {
     || project.manuscripts.find((chapter) => !chapter.deletedAt)
     || null;
   const focus = search.focus;
-  const showList = isDesktop && !focus;
+  const showList = isDesktop === true && !focus;
   const showDock = !focus;
   const showDockSheet = showDock && Boolean(search.panel);
 
   const setPanel = (panel: DockPanel | null) => {
+    setWorkMenu(false);
+    setChapterMenu(false);
     if (search.panel === "overview" && panel !== "overview" && overviewDirtyRef.current) {
       if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
     }
@@ -298,7 +341,7 @@ export function Studio() {
   };
 
   return (
-    <div className="studio-root" data-theme={theme} data-focus={focus ? "1" : "0"}>
+    <div className="studio-root" ref={rootRef} data-theme={theme} data-focus={focus ? "1" : "0"}>
       <header className="studio-topbar">
         <button className="wordmark wordmark-button" onClick={goProjects} title={FE15.myWorks}>
           <span className="mark">ATL<b>A</b>S</span>
@@ -433,7 +476,7 @@ export function Studio() {
           project={project}
           setProject={commitProject}
           flash={flash}
-          presentation={coarsePointer || !isDesktop ? "deck" : "sheet"}
+          presentation={coarsePointer || isDesktop === false ? "deck" : "sheet"}
           onClose={() => setInbox(false)}
         />
       )}
