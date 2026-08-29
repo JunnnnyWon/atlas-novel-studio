@@ -80,6 +80,11 @@ export type CanonCandidate = {
   status: CandidateStatus;
   revalidationReason?: RevalidationReason;
   lastVerifiedAt?: number;
+  validFromChapterOrder?: number;
+  validToChapterOrder?: number;
+  revealedAtChapterOrder?: number;
+  knownByCharacterIds?: string[];
+  supersedesCanonId?: string;
   origin: Provider;
   createdAt: number;
   updatedAt: number;
@@ -193,7 +198,7 @@ export type ContextAnswer = {
 };
 
 export type EpisodeSeed = { no: number; title: string; beat: string };
-export type CharacterSeed = { name: string; role: string; note: string };
+export type CharacterSeed = { name: string; role: string; note: string; voiceSamples?: string[] };
 
 export type ProjectCreationMode = "idea" | "manuscript";
 export type OverviewStatus = "empty" | "generating" | "suggested" | "ready" | "failed";
@@ -225,12 +230,27 @@ export type ManuscriptAssistAction =
 
 export type ManuscriptRichContent = Record<string, unknown>;
 
+export type VersionedSummary = {
+  text: string;
+  sourceVersions: Array<{ chapterId: string; version: number }>;
+  updatedAt: number;
+};
+
+export type ArcSummary = VersionedSummary & {
+  id: string;
+  fromOrder: number;
+  toOrder: number;
+};
+
 export type ManuscriptChapter = {
   id: string;
   title: string;
   order: number;
-  content: string;
+  /** Omitted on metadata/stub payloads. Empty string means a loaded blank chapter. */
+  content?: string;
   contentRich?: ManuscriptRichContent | null;
+  characterCount?: number;
+  summary?: VersionedSummary;
   version: number;
   createdAt: number;
   updatedAt: number;
@@ -313,12 +333,15 @@ export type Project = {
   logline: string;
   premise: string;
   toneTags: string[];
+  styleGuide?: string[];
   characters: CharacterSeed[];
   episodeSeeds: EpisodeSeed[];
   sources: Source[];
   candidates: CanonCandidate[];
   reviews: DraftReview[];
   answers: ContextAnswer[];
+  projectSummary?: VersionedSummary;
+  arcSummaries?: ArcSummary[];
   creationMode: ProjectCreationMode;
   manuscripts: ManuscriptChapter[];
   manuscriptRevisions: ManuscriptRevision[];

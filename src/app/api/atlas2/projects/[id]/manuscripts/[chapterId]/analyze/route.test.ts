@@ -66,7 +66,9 @@ describe("POST manuscript analyze", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.project.manuscripts[0]).toMatchObject({ version: 2, content: concurrentlySaved.manuscripts[0].content });
+    expect(body.project.manuscripts[0]).toMatchObject({ version: 2 });
+    expect(body.project.manuscripts[0].content).toBeUndefined();
+    expect(body.chapter).toMatchObject({ version: 2, content: concurrentlySaved.manuscripts[0].content });
     expect(body.project.manuscripts[0].lastAnalyzedRevisionId).toBeUndefined();
     expect(body.project.sources).toHaveLength(1);
     expect(body.project.candidates).toHaveLength(1);
@@ -88,7 +90,8 @@ describe("POST manuscript analyze", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.saveProject).toHaveBeenCalledTimes(2);
-    expect(body.project.manuscripts[0]).toMatchObject({ version: 2, content: afterConflict.manuscripts[0].content });
+    expect(body.project.manuscripts[0]).toMatchObject({ version: 2 });
+    expect(body.chapter).toMatchObject({ version: 2, content: afterConflict.manuscripts[0].content });
     expect(body.project.sources).toHaveLength(1);
   });
 

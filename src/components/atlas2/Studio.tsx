@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
-import { client } from "./client";
+import { client, collectCursorPages } from "./client";
 import type { Project } from "@/lib/atlas2/types";
 import {
   mergeStudioSearch,
@@ -14,8 +14,9 @@ import {
   type StudioSearch,
 } from "@/lib/atlas2/studio-url";
 import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme, FE15 } from "@/lib/atlas2/studio-copy";
-import { writeLastStudio } from "@/lib/atlas2/last-studio";
+import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
+import { writeLastStudio } from "@/lib/atlas2/last-studio";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
 import { ChapterList } from "./ChapterList";
 import { ThemeToggle } from "./ThemeToggle";
@@ -56,6 +57,10 @@ export function Studio() {
   const flash = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
     window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const commitProject = useCallback((incoming: Project) => {
+    setProject((current) => mergeProjectMetadata(current, incoming));
   }, []);
 
   useEffect(() => {
@@ -106,17 +111,50 @@ export function Studio() {
     if (!session.canAccess) return;
     let cancelled = false;
     setLoadError("");
-    client.getProject(projectId)
-      .then(({ project: next, role }) => {
+    void (async () => {
+      try {
+        const { project: meta, role } = await client.getProject(projectId);
         if (cancelled) return;
-        setProject(next);
         setProjectRole(role || "owner");
-      })
-      .catch((error) => {
+        const chapterId = resolveStudioChapterId(meta.manuscripts, requestedChapterId);
+        const [chapterRes, candidates, sources, reviews, answers] = await Promise.all([
+          chapterId ? client.getChapter(projectId, chapterId) : Promise.resolve(null),
+          collectCursorPages((cursor) => client.listCanon(projectId, { cursor })),
+          collectCursorPages((cursor) => client.listSources(projectId, { cursor }), 200),
+          collectCursorPages((cursor) => client.listReviews(projectId, cursor), 80),
+          collectCursorPages((cursor) => client.listAnswers(projectId, { cursor }), 80),
+        ]);
+        if (cancelled) return;
+        let next = {
+          ...meta,
+          candidates,
+          sources,
+          reviews,
+          answers,
+        };
+        if (chapterRes?.chapter) next = mergeLoadedChapter(next, chapterRes.chapter, true);
+        setProject(next);
+      } catch (error) {
         if (!cancelled) setLoadError((error as Error).message || "작품을 열 수 없습니다.");
-      });
+      }
+    })();
     return () => { cancelled = true; };
+    // Initial studio load is per project. Chapter switches fetch a single body below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, session.canAccess]);
+
+  useEffect(() => {
+    if (!project || !requestedChapterId) return;
+    const current = project.manuscripts.find((chapter) => chapter.id === requestedChapterId);
+    if (current && typeof current.content === "string") return;
+    let cancelled = false;
+    void client.getChapter(project.id, requestedChapterId)
+      .then(({ chapter }) => {
+        if (!cancelled) setProject((prev) => prev ? mergeLoadedChapter(prev, chapter, true) : prev);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [project, requestedChapterId]);
 
   useEffect(() => {
     if (!project) return;
@@ -136,7 +174,7 @@ export function Studio() {
     void client.suggestOverview(project.id)
       .then((response) => {
         if (response.retryable) overviewKickRef.current = null;
-        setProject(response.project);
+        setProject((current) => mergeProjectMetadata(current, response.project));
       })
       .catch(() => setProject((current) => current ? { ...current, overviewStatus: "failed" } : current));
   }, [project, projectRole]);
@@ -159,7 +197,7 @@ export function Studio() {
           if (current.manuscripts.length === next.manuscripts.length
             && current.title === next.title
             && current.updatedAt === next.updatedAt) return current;
-          return next;
+          return mergeProjectMetadata(current, next);
         });
         const pending = batches.some((batch) => ["receiving", "queued", "processing"].includes(batch.status));
         if (next.manuscripts.length === 0 && pending) timer = window.setTimeout(() => void tick(), 1500);
@@ -240,7 +278,7 @@ export function Studio() {
   const addChapter = async () => {
     try {
       const response = await client.createChapter(project.id);
-      setProject(response.project);
+      setProject(mergeLoadedChapter(mergeProjectMetadata(project, response.project), response.chapter, true));
       go({ chapterId: response.chapter.id }, "push");
     } catch (error) {
       flash((error as Error).message, true);
@@ -288,7 +326,7 @@ export function Studio() {
             onSelect={(id) => { go({ chapterId: id }, "push"); setChapterMenu(false); }}
             onAdd={() => { void addChapter(); setChapterMenu(false); }}
             flash={flash}
-            setProject={setProject}
+            setProject={commitProject}
             onOpenInbox={() => setInbox(true)}
             onDeleted={(chapterId) => { go({ chapterId }, "push"); setChapterMenu(false); }}
           />
@@ -315,7 +353,7 @@ export function Studio() {
             <button type="button" className="studio-dock-scrim" aria-label="곁창 닫기" onClick={() => setPanel(null)} />
             <Dock
               project={project}
-              setProject={setProject}
+              setProject={commitProject}
               panel={search.panel}
               onPanel={setPanel}
               busy={busy}
@@ -343,7 +381,7 @@ export function Studio() {
               onSelect={(id) => go({ chapterId: id }, "push")}
               onAdd={() => void addChapter()}
               flash={flash}
-              setProject={setProject}
+              setProject={commitProject}
               onOpenInbox={() => setInbox(true)}
               onDeleted={(chapterId) => go({ chapterId }, "push")}
             />
@@ -351,7 +389,7 @@ export function Studio() {
           <div className="manuscript-workspace manuscript-workspace-v2">
             <ManuscriptEditor
               project={project}
-              setProject={setProject}
+              setProject={commitProject}
               chapterId={requestedChapterId}
               onChapterChange={(id) => go({ chapterId: id }, "push")}
               onAddChapter={() => void addChapter()}
@@ -361,7 +399,7 @@ export function Studio() {
               readOnly={readOnly}
               onOpenInbox={() => setInbox(true)}
               onDraftChange={setDraft}
-              showTip={showTip && project.manuscripts.every((chapter) => !chapter.content.trim())}
+              showTip={showTip && project.manuscripts.every((chapter) => !(typeof chapter.content === "string" ? chapter.content.trim() : chapter.characterCount))}
               onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
               highlightExcerpt={highlightExcerpt}
               highlightHint={highlightHint}
@@ -378,7 +416,7 @@ export function Studio() {
       {search.inbox && (
         <InboxOverlay
           project={project}
-          setProject={setProject}
+          setProject={commitProject}
           flash={flash}
           presentation={coarsePointer || !isDesktop ? "deck" : "sheet"}
           onClose={() => setInbox(false)}
@@ -387,7 +425,7 @@ export function Studio() {
       {sourcesOpen && (
         <SourcesDialog
           project={project}
-          setProject={setProject}
+          setProject={commitProject}
           busy={busy}
           setBusy={setBusy}
           flash={flash}
@@ -410,7 +448,7 @@ export function Studio() {
                 <div className="bible-item" key={chapter.id}>
                   <div className="t">{chapter.title}</div>
                   {!readOnly && (
-                    <button className="btn btn-sm" onClick={() => void client.restoreChapter(project.id, chapter.id).then((response) => { setProject(response.project); flash("회차를 되돌렸습니다."); }).catch((error) => flash(error.message, true))}>되돌리기</button>
+                    <button className="btn btn-sm" onClick={() => void client.restoreChapter(project.id, chapter.id).then((response) => { setProject(mergeProjectMetadata(project, response.project)); flash("회차를 되돌렸습니다."); }).catch((error) => flash(error.message, true))}>되돌리기</button>
                   )}
                 </div>
               ))}

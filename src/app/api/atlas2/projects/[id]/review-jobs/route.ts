@@ -34,7 +34,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     draftLabel,
     draft,
     chapterVersion: chapter?.version || 1,
-    canonSnapshotIds: freshApprovedCanon(project).map((candidate) => candidate.id),
+    canonSnapshotIds: freshApprovedCanon(project, chapter?.order).map((candidate) => candidate.id),
   });
   const processed = await processReviewJob({ job, project, draftLabel, draft });
   if (processed.review) {
@@ -44,7 +44,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   return NextResponse.json({
     job: processed,
-    approvedCanonCount: approvedCanonCount(project),
+    approvedCanonCount: approvedCanonCount(project, chapter?.order),
     revalidationExcludedCount: revalidationExcludedCount(project),
   });
 }

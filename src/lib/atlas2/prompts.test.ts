@@ -88,6 +88,28 @@ describe("manuscriptAssistMessages", () => {
     expect(flow).toContain("중요한 대사와 행동이 묻히지 않게");
     expect(dialogue).toContain("원문에 없는 복선·떡밥·정보를 추가하지 마세요");
   });
+
+  it("applies the writer style guide to every assist prompt and character voice to dialogue", () => {
+    const project: Project = {
+      ...emptyProject,
+      styleGuide: ["고유명사를 바꾸지 않는다.", "짧은 호흡을 유지한다."],
+      characters: [{ name: "세린", role: "주인공", note: "", voiceSamples: ["그건 내가 알아서 하지."] }],
+    };
+    const base = {
+      project,
+      selectedText: "\"그건 내가 알아서 하지.\"",
+      before: "",
+      after: "",
+    };
+    const polish = manuscriptAssistMessages({ ...base, action: "polish" }).map((message) => message.content).join("\n");
+    const dialogue = manuscriptAssistMessages({ ...base, action: "polish-dialogue" }).map((message) => message.content).join("\n");
+    expect(polish).toContain("[작가 문체 가이드]");
+    expect(polish).toContain("고유명사를 바꾸지 않는다.");
+    expect(polish).toContain("작품에 작가 문체 가이드가 있으면 모든 편집에 공통으로 적용하세요.");
+    expect(polish).not.toContain("[인물 대표 대사]");
+    expect(dialogue).toContain("[인물 대표 대사]");
+    expect(dialogue).toContain("그건 내가 알아서 하지.");
+  });
 });
 
 describe("reviewMessages", () => {

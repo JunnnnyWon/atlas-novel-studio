@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterPreservedAlternatives, validateAssistApply } from "./assist-apply";
+import { filterPreservedAlternatives, filterVoicePreservedAlternatives, validateAssistApply } from "./assist-apply";
 import { splitReviewChunks, mergeReviewedCoverage, dedupeReviewIssues } from "./review-chunks";
 import { enforceGroundedAnswer, UNGROUNDED_ANSWER } from "./citation-grounding";
 import { buildContract } from "./export";
@@ -48,6 +48,13 @@ describe("INT-004 assist apply rejects a moved selection", () => {
   it("hides alternatives that drop named entities", () => {
     expect(filterPreservedAlternatives("세린은 문을 열었다.", ["누군가 문을 열었다.", "세린은 천천히 문을 열었다."]))
       .toEqual(["세린은 천천히 문을 열었다."]);
+  });
+
+  it("drops dialogue alternatives that abandon the writer's chosen voice", () => {
+    const original = "세린은 말했다. \"알겠어요.\"";
+    const kept = "세린은 다시 말했다. \"알겠어요.\"";
+    const dropped = "세린은 말했다. \"제가 처리하겠습니다.\"";
+    expect(filterVoicePreservedAlternatives(original, [kept, dropped], ["알겠어요."])).toEqual([kept]);
   });
 });
 

@@ -52,7 +52,7 @@ export function buildContract(project: Project, selectedDraft?: string, options:
   const episodeLines = project.episodeSeeds.length
     ? project.episodeSeeds.map((e) => `${e.no}화 · ${e.title} — ${e.beat}`)
     : chaptersForExport(project, options.chapterIds)
-      .map((chapter) => `${chapter.title} — ${chapter.content.trim().length.toLocaleString("ko-KR")}자`);
+      .map((chapter) => `${chapter.title} — ${(chapter.content || "").trim().length.toLocaleString("ko-KR")}자`);
 
   const sections: ExportSection[] = [
     { heading: "로그라인", body: project.logline || "_(미작성)_" },
@@ -222,7 +222,7 @@ export function buildJsonBackup(project: Project) {
       id: chapter.id,
       title: chapter.title,
       order: chapter.order,
-      content: chapter.content,
+      content: chapter.content || "",
       contentRich: chapter.contentRich ?? null,
       version: chapter.version,
     })),

@@ -52,3 +52,13 @@ export function preservationChecks(original: string, alternative: string): { ok:
 export function filterPreservedAlternatives(original: string, alternatives: string[]): string[] {
   return alternatives.filter((item) => preservationChecks(original, item).ok);
 }
+
+export function filterVoicePreservedAlternatives(original: string, alternatives: string[], voiceSamples: string[]): string[] {
+  const preserved = filterPreservedAlternatives(original, alternatives);
+  const markers = voiceSamples
+    .join(" ")
+    .match(/[가-힣]{2,6}(?:요|다|까|지|군|구나|하오|하네|말이야)/g) || [];
+  const unique = Array.from(new Set(markers)).filter((marker) => original.includes(marker));
+  if (!unique.length) return preserved;
+  return preserved.filter((alternative) => unique.every((marker) => alternative.includes(marker)));
+}

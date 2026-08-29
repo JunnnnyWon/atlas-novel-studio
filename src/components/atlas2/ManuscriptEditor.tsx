@@ -544,8 +544,8 @@ export function ManuscriptEditor({
     activeIdRef.current = chapter.id;
     setTitle(chapter.title);
     titleRef.current = chapter.title;
-    setContent(chapter.content);
-    contentRef.current = chapter.content;
+    setContent(chapter.content || "");
+    contentRef.current = chapter.content || "";
     setContentRich(chapter.contentRich ?? null);
     contentRichRef.current = chapter.contentRich ?? null;
     setVersion(chapter.version);
@@ -555,7 +555,7 @@ export function ManuscriptEditor({
     setRevisionId("");
     setFindOpen(false);
     setSaveState("saved");
-    editor?.commands.setContent(initialTipTapDoc(chapter.content, chapter.contentRich));
+    editor?.commands.setContent(initialTipTapDoc(chapter.content || "", chapter.contentRich));
   }, [editor]);
 
   const patchSavedChapter = useCallback((chapterId: string, version: number, updatedAt: number) => {
@@ -840,7 +840,7 @@ export function ManuscriptEditor({
     setBusy("현재 원고 분석 중");
     try {
       const response = await client.analyzeChapter(project.id, active.id);
-      setProject(response.project);
+      setProject(response.chapter ? { ...response.project, manuscripts: response.project.manuscripts.map((item) => item.id === response.chapter!.id ? { ...item, ...response.chapter } : item) } : response.project);
       flash(
         response.fallback
           ? `${PENDING_INBOX_LABEL} ${response.candidates.length}개를 찾았어요 (${fallbackNotice(response.fallbackReason)})`
@@ -977,15 +977,13 @@ export function ManuscriptEditor({
         }
       }
       if (resolution === "use-server") {
-        const latest = await client.getProject(project.id);
-        setProject(latest.project);
-        const chapter = latest.project.manuscripts.find((item) => item.id === activeIdRef.current);
-        if (chapter) loadChapter(chapter);
+        const latest = await client.getChapter(project.id, activeIdRef.current || "");
+        setProject({ ...project, manuscripts: project.manuscripts.map((item) => item.id === latest.chapter.id ? latest.chapter : item) });
+        loadChapter(latest.chapter);
       } else if (resolution === "keep-local" || resolution === "merged") {
-        const latest = await client.getProject(project.id);
-        setProject(latest.project);
-        const chapter = latest.project.manuscripts.find((item) => item.id === activeIdRef.current);
-        if (chapter) loadChapter(chapter);
+        const latest = await client.getChapter(project.id, activeIdRef.current || "");
+        setProject({ ...project, manuscripts: project.manuscripts.map((item) => item.id === latest.chapter.id ? latest.chapter : item) });
+        loadChapter(latest.chapter);
       }
       setConflict(null);
       setSaveState("saved");

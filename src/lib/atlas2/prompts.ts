@@ -56,7 +56,7 @@ export function manuscriptOverviewMessages(project: Project) {
   const chapters = visibleChapters(project)
     .slice()
     .sort((a, b) => a.order - b.order)
-    .map((chapter) => `[#${chapter.id} v${chapter.version} ${chapter.title}]\n${chapter.content.slice(0, 12_000)}`)
+        .map((chapter) => `[#${chapter.id} v${chapter.version} ${chapter.title}]\n${chapter.summary?.text || (chapter.content || "").slice(0, 12_000)}`)
     .join("\n\n");
   return [
     { role: "system" as const, content: SYSTEM_BASE },
@@ -156,8 +156,8 @@ export function contextMessages(
 
 // --- Draft review ------------------------------------------------------------
 
-export function reviewMessages(project: Project, draftLabel: string, draft: string) {
-  const canon = freshApprovedCanon(project);
+export function reviewMessages(project: Project, draftLabel: string, draft: string, throughChapterOrder?: number) {
+  const canon = freshApprovedCanon(project, throughChapterOrder);
   const canonBlock =
     canon.map((c) => `- [canon:${c.id}] (${c.kind}) ${c.statement}`).join("\n") ||
     "(승인된 canon이 아직 없음 — 명백한 자체 모순 위주로 검수)";
@@ -245,6 +245,14 @@ const ASSIST_RULE: Record<ManuscriptAssistAction, string> = {
     "중복과 어색한 표현만 짧고 구체적으로 진단하세요. 대안을 억지로 만들지 마세요.",
 };
 
+function characterVoiceBlock(project: Project): string {
+  const lines = project.characters
+    .filter((character) => character.voiceSamples?.some((sample) => sample.trim()))
+    .map((character) => `- ${character.name}: ${character.voiceSamples!.filter((sample) => sample.trim()).slice(0, 4).join(" / ")}`);
+  if (!lines.length) return "";
+  return `[인물 대표 대사]\n${lines.join("\n")}\n대사는 위 말투를 따르고, 대표 대사와 어긋나는 말투로 바꾸지 마세요.\n\n`;
+}
+
 export function manuscriptAssistMessages(input: {
   project: Project;
   action: ManuscriptAssistAction;
@@ -266,13 +274,20 @@ export function manuscriptAssistMessages(input: {
         SYSTEM_BASE +
         " 당신은 대필자가 아니라 웹소설 전문 편집자입니다. 선택되지 않은 문장을 다시 쓰거나 다음 내용을 창작하지 마세요. " +
         "원작의 세계관, 설정, 사건, 인물 관계, 캐릭터 성격과 말투, 작가의 분위기를 보존하고 원문에 없는 복선·떡밥·정보를 추가하지 마세요. " +
-        "고유명사·시점·말투·의미를 바꾸지 마세요. 문체 유지는 기본 가드레일입니다. 따로 문체를 바꾸라는 요청이 없으면 현재 문체와 리듬을 유지하세요. " +
+        " 고유명사·시점·말투·의미를 바꾸지 마세요. 문체 유지는 기본 가드레일입니다. 따로 문체를 바꾸라는 요청이 없으면 현재 문체와 리듬을 유지하세요. " +
+        "작품에 작가 문체 가이드가 있으면 모든 편집에 공통으로 적용하세요. " +
         "대안이 원문을 지키지 못하면 빈 alternatives를 반환하세요.",
     },
     {
       role: "user" as const,
       content:
         `작업: ${ASSIST_LABEL[input.action]}\n작업 기준: ${ASSIST_RULE[input.action]}\n\n` +
+        (input.project.styleGuide?.length
+          ? `[작가 문체 가이드]\n${input.project.styleGuide.map((rule) => `- ${rule}`).join("\n")}\n\n`
+          : "") +
+        (input.action === "polish-dialogue" || input.action === "dialogue"
+          ? characterVoiceBlock(input.project)
+          : "") +
         `[앞 문맥]\n${input.before}\n\n[선택 문장]\n${input.selectedText}\n\n[뒤 문맥]\n${input.after}\n\n` +
         `[승인 설정]\n${canonBlock}\n\n` +
         `${alternativesRule} 원문의 의미, 고유명사, 사건, 관계, 시점과 말투를 임의로 바꾸지 마세요. ` +

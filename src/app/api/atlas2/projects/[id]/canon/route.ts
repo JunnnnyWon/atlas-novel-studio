@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import type { CanonCandidate, CanonKind } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+import { listCanonPage } from "@/lib/atlas2/project-pages";
+import { parseOptionalOrder } from "@/lib/atlas2/temporal-canon";
+import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +26,11 @@ function applyPatch(candidate: CanonCandidate, patch?: {
   detail?: string;
   kind?: CanonKind;
   tags?: string[];
+  validFromChapterOrder?: number | null;
+  validToChapterOrder?: number | null;
+  revealedAtChapterOrder?: number | null;
+  knownByCharacterIds?: string[];
+  supersedesCanonId?: string | null;
 }) {
   if (!patch) return;
   if (typeof patch.title === "string") candidate.title = patch.title.trim().slice(0, 40);
@@ -30,6 +38,28 @@ function applyPatch(candidate: CanonCandidate, patch?: {
   if (typeof patch.detail === "string") candidate.detail = patch.detail.trim().slice(0, 300);
   if (patch.kind && KINDS.includes(patch.kind)) candidate.kind = patch.kind;
   if (Array.isArray(patch.tags)) candidate.tags = patch.tags.filter((tag) => typeof tag === "string").slice(0, 5);
+  if (patch.validFromChapterOrder !== undefined) candidate.validFromChapterOrder = parseOptionalOrder(patch.validFromChapterOrder);
+  if (patch.validToChapterOrder !== undefined) candidate.validToChapterOrder = parseOptionalOrder(patch.validToChapterOrder);
+  if (patch.revealedAtChapterOrder !== undefined) candidate.revealedAtChapterOrder = parseOptionalOrder(patch.revealedAtChapterOrder);
+  if (Array.isArray(patch.knownByCharacterIds)) {
+    candidate.knownByCharacterIds = patch.knownByCharacterIds.filter((id) => typeof id === "string" && id.trim()).slice(0, 12);
+  }
+  if (patch.supersedesCanonId !== undefined) candidate.supersedesCanonId = patch.supersedesCanonId || undefined;
+}
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const auth = await requireAtlas2Project(request, id, "read");
+  if (!auth.ok) return auth.response;
+  const search = new URL(request.url).searchParams;
+  const page = await listCanonPage(id, {
+    cursor: search.get("cursor"),
+    status: search.get("status"),
+    kind: search.get("kind"),
+    through: search.get("through"),
+  });
+  if (!page) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
+  return NextResponse.json(page);
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -44,7 +74,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   let body: {
     candidateId?: string;
     action?: CanonAction;
-    patch?: { title?: string; statement?: string; detail?: string; kind?: CanonKind; tags?: string[] };
+    patch?: {
+      title?: string;
+      statement?: string;
+      detail?: string;
+      kind?: CanonKind;
+      tags?: string[];
+      validFromChapterOrder?: number | null;
+      validToChapterOrder?: number | null;
+      revealedAtChapterOrder?: number | null;
+      knownByCharacterIds?: string[];
+      supersedesCanonId?: string | null;
+    };
   };
   try {
     body = await request.json();
@@ -74,9 +115,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       createdAt: now,
       updatedAt: now,
     };
+    applyPatch(candidate, body.patch);
     project.candidates.push(candidate);
     const saved = await saveProject(project, auth.actor.userId);
-    return NextResponse.json({ project: saved, candidate });
+    return NextResponse.json({ project: stripManuscriptBodies(saved), candidate });
   }
 
   const candidate = project.candidates.find((item) => item.id === body.candidateId);
@@ -94,6 +136,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   candidate.updatedAt = now;
 
-  const saved = await saveProject(project, auth.actor.userId);
-  return NextResponse.json({ project: saved, candidate });
+  const savedAfter = await saveProject(project, auth.actor.userId);
+  return NextResponse.json({ project: stripManuscriptBodies(savedAfter), candidate });
 }

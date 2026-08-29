@@ -8,6 +8,7 @@ import { Coord, Head, KindBadge, ProviderTag, fallbackNotice } from "./studio-sh
 import { client } from "./client";
 import { useEffect, useMemo, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
+import { approvedCanonAt } from "@/lib/atlas2/temporal-canon";
 import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
 import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
@@ -104,15 +105,22 @@ function BiblePanel({
   readOnly: boolean;
   onOpenSources: () => void;
 }) {
-  const approved = approvedCanonFacts(project.candidates);
-  const revalidation = project.candidates.filter((candidate) => candidate.status === "needs_revalidation");
   const spanIndex = useMemo(() => buildSpanIndex(project.sources), [project.sources]);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | CanonKind>("all");
+  const [throughOrder, setThroughOrder] = useState<"all" | number>("all");
+  const [validFrom, setValidFrom] = useState("");
+  const [knownBy, setKnownBy] = useState("");
+  const [supersedes, setSupersedes] = useState("");
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [statement, setStatement] = useState("");
   const [createKind, setCreateKind] = useState<CanonKind>("setting");
+  const chapters = visibleChapters(project);
+  const approved = throughOrder === "all"
+    ? approvedCanonFacts(project.candidates)
+    : approvedCanonAt(project, throughOrder);
+  const revalidation = project.candidates.filter((candidate) => candidate.status === "needs_revalidation");
   const groups = searchBibleGroups(groupCanonByTitle(approved), query, kind);
   const kinds: Array<{ key: "all" | CanonKind; label: string }> = [
     { key: "all", label: "전체" },
@@ -131,15 +139,22 @@ function BiblePanel({
 
   return (
     <div className="dock-panel">
-      <Head title="설정집" desc="확인한 설정만 모은 목록입니다. AI 없이 직접 추가하거나 폐기할 수 있습니다." />
+      <Head title="설정집" desc="이 회차 기준으로 유효한 설정만 확정 사실로 봅니다. 재확인 대기는 경고이며 확정하지 않습니다." />
       <button className="btn btn-sm btn-ghost" onClick={onOpenSources}>{FE15.addNote}</button>
       {!readOnly && (
         <form
           className="panel panel-v2"
           onSubmit={(event) => {
             event.preventDefault();
-            void client.createCanon(project.id, { title, statement, kind: createKind })
-              .then((response) => { setProject(response.project); setTitle(""); setStatement(""); flash("설정을 추가했습니다."); })
+            void client.createCanon(project.id, {
+              title,
+              statement,
+              kind: createKind,
+              validFromChapterOrder: validFrom.trim() ? Number(validFrom) : undefined,
+              knownByCharacterIds: knownBy.split(",").map((item) => item.trim()).filter(Boolean),
+              supersedesCanonId: supersedes.trim() || undefined,
+            })
+              .then((response) => { setProject(response.project); setTitle(""); setStatement(""); setValidFrom(""); setKnownBy(""); setSupersedes(""); flash("설정을 추가했습니다."); })
               .catch((error) => flash(error.message, true));
           }}
         >
@@ -149,6 +164,9 @@ function BiblePanel({
             {(Object.entries(CANON_KIND_LABEL) as [CanonKind, string][]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
           <textarea className="field compact-textarea" value={statement} onChange={(event) => setStatement(event.target.value)} placeholder="한 문장 설정" aria-label="설정 문장" />
+          <input className="field" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} placeholder="유효 시작 회차 번호(0=1화)" aria-label="유효 시작 회차" />
+          <input className="field" value={knownBy} onChange={(event) => setKnownBy(event.target.value)} placeholder="아는 인물, 쉼표로 구분" aria-label="아는 인물" />
+          <input className="field" value={supersedes} onChange={(event) => setSupersedes(event.target.value)} placeholder="대체하는 이전 설정 id" aria-label="대체 설정" />
           <button className="btn btn-sm btn-primary" type="submit" disabled={title.trim().length < 1 || statement.trim().length < 2}>설정 저장</button>
         </form>
       )}
@@ -169,6 +187,12 @@ function BiblePanel({
         <div className="stage-stack">
           <div className="bible-toolbar">
             <input className="field" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="이름, 설정 문장 검색" aria-label="설정집 검색" />
+            <select className="field" value={throughOrder === "all" ? "all" : String(throughOrder)} onChange={(event) => setThroughOrder(event.target.value === "all" ? "all" : Number(event.target.value))} aria-label="이 회차 기준">
+              <option value="all">전체 회차</option>
+              {chapters.map((chapter) => (
+                <option key={chapter.id} value={chapter.order}>{chapter.title} 기준</option>
+              ))}
+            </select>
             <div className="segmented-control bible-filters" aria-label="설정 종류 필터">{kinds.map((item) => <button key={item.key} aria-pressed={kind === item.key} onClick={() => setKind(item.key)}>{item.label}</button>)}</div>
           </div>
           {groups.length === 0 ? <div className="empty-note">검색 조건에 맞는 설정이 없습니다.</div> : (
@@ -506,6 +530,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
   const [toneTags, setToneTags] = useState(initial.toneTags.join(", "));
   const [characters, setCharacters] = useState(initial.characters);
   const [episodeSeeds, setEpisodeSeeds] = useState(initial.episodeSeeds);
+  const [styleGuideText, setStyleGuideText] = useState((project.styleGuide || []).join("\n"));
   const titleCandidates = project.overviewSuggestion?.titleCandidates || [];
   const savedSnapshot = JSON.stringify({
     title: project.title,
@@ -515,8 +540,9 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
     toneTags: project.toneTags.join(", "),
     characters: project.characters,
     episodeSeeds: project.episodeSeeds,
+    styleGuide: (project.styleGuide || []).join("\n"),
   });
-  const currentSnapshot = JSON.stringify({ title, genre, logline, premise, toneTags, characters, episodeSeeds });
+  const currentSnapshot = JSON.stringify({ title, genre, logline, premise, toneTags, characters, episodeSeeds, styleGuide: styleGuideText });
   const dirty = currentSnapshot !== savedSnapshot;
 
   const requestClose = () => {
@@ -565,6 +591,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
         toneTags: toneTags.split(",").map((tag) => tag.trim()).filter(Boolean),
         characters,
         episodeSeeds,
+        styleGuide: styleGuideText.split("\n").map((line) => line.trim()).filter(Boolean),
       });
       setProject(response.project);
       flash("작품 개요를 저장했습니다.");
@@ -623,6 +650,7 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
             <input className="field" aria-label={`인물 ${index + 1} 이름`} value={character.name} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} disabled={readOnly} />
             <input className="field" aria-label={`인물 ${index + 1} 역할`} value={character.role} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))} disabled={readOnly} />
             <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 설명`} value={character.note} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} disabled={readOnly} />
+            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 대표 대사`} value={(character.voiceSamples || []).join("\n")} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, voiceSamples: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) } : item))} placeholder="대표 대사, 줄마다 하나" disabled={readOnly} />
           </div>
         ))}
       </section>
@@ -635,6 +663,10 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
             <textarea className="field compact-textarea" aria-label={`${index + 1}화 요약`} value={episode.beat} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, beat: event.target.value } : item))} disabled={readOnly} />
           </div>
         ))}
+      </section>
+      <section className="panel section-stack panel-v2">
+        <h2>문체 가이드</h2>
+        <textarea className="field compact-textarea" aria-label="작가 문체 가이드" value={styleGuideText} onChange={(event) => setStyleGuideText(event.target.value)} placeholder="줄마다 규칙 하나. 모든 문장 다듬기에 공통 적용됩니다." disabled={readOnly} />
       </section>
       {project.overviewSuggestion && (
         <section className="panel panel-v2">
@@ -801,7 +833,7 @@ export function ExportDialog({ project, flash, onClose }: {
         {step === 3 && (
           <div className="panel panel-v2">
             <p>{selected.length}개 회차 · {purpose === "backup" ? "JSON 백업" : "제출 패키지"}</p>
-            <ul>{chapters.filter((chapter) => selected.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {chapter.content.length.toLocaleString("ko-KR")}자</li>)}</ul>
+            <ul>{chapters.filter((chapter) => selected.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {(typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0).toLocaleString("ko-KR")}자</li>)}</ul>
           </div>
         )}
         {step === 4 && (

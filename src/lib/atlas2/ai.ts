@@ -31,6 +31,7 @@ import { overviewContextBlock, seedAskSpans, withAskRetrievalSources } from "./a
 import { enforceGroundedAnswer } from "./citation-grounding";
 import { retrieveHybrid, type RetrievalMode } from "./retrieval";
 import { freshApprovedCanon } from "./source-lifecycle";
+import { throughOrderForReview } from "./temporal-canon";
 import { newId } from "./store";
 import type {
   CanonCandidate,
@@ -137,7 +138,7 @@ export type OverviewSuggestionRun =
 
 export async function runManuscriptOverview(project: Project): Promise<OverviewSuggestionRun> {
   if (!hasLlmFor("overview")) return { ok: false, reason: "AI 개요 도우미가 연결되지 않았습니다." };
-  if (project.manuscripts.every((chapter) => chapter.content.trim().length < 10)) {
+  if (project.manuscripts.every((chapter) => (chapter.content || "").trim().length < 10)) {
     return { ok: false, reason: "개요를 제안할 원고가 충분하지 않습니다." };
   }
   const response = await callLlm(manuscriptOverviewMessages(project), {
@@ -505,9 +506,10 @@ export type ReviewRun = {
   fallback: boolean;
 };
 
-export async function runReview(project: Project, draftLabel: string, draft: string): Promise<ReviewRun> {
+export async function runReview(project: Project, draftLabel: string, draft: string, throughChapterOrder?: number): Promise<ReviewRun> {
+  const through = throughChapterOrder ?? throughOrderForReview(project, undefined, draftLabel);
   const fallback = (): ReviewRun => {
-    const f = reviewFallback(project, draftLabel, draft);
+    const f = reviewFallback(project, draftLabel, draft, through);
     return { ...f, provider: "local", fallback: true };
   };
   if (!hasLlmFor("review") || draft.trim().length < 10) return fallback();
@@ -520,8 +522,8 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     };
   }
 
-  const approvedIds = new Set(freshApprovedCanon(project).map((c) => c.id));
-  const res = await callLlm(reviewMessages(project, draftLabel, draft), {
+  const approvedIds = new Set(freshApprovedCanon(project, through).map((c) => c.id));
+  const res = await callLlm(reviewMessages(project, draftLabel, draft, through), {
     task: "review",
     json: true,
     temperature: 0.2,
@@ -584,7 +586,7 @@ export async function runManuscriptAssist(input: {
     if (input.action !== "canon-check" && input.action !== "canon-conflict" && input.action !== "pov-diagnose" && input.action !== "redundancy-diagnose") {
       return unavailable("AI 편집 도우미가 연결되지 않아 문장 대안을 만들 수 없습니다.");
     }
-    const local = reviewFallback(input.project, "선택 문장", input.selectedText);
+    const local = reviewFallback(input.project, "선택 문장", input.selectedText, throughOrderForReview(input.project));
     return {
       action: input.action,
       diagnosis: local.issues.length

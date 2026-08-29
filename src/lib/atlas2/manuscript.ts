@@ -22,10 +22,10 @@ export function appendManuscriptRevision(
     id: newId("rev"),
     chapterId: chapter.id,
     title: chapter.title,
-    content: chapter.content,
+    content: chapter.content || "",
     contentRich: chapter.contentRich ?? null,
     version: chapter.version,
-    checksum: manuscriptChecksum(chapter.content, chapter.contentRich),
+    checksum: manuscriptChecksum(chapter.content || "", chapter.contentRich),
     createdAt: Date.now(),
     reason,
   };

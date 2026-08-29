@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import type { CharacterSeed, EpisodeSeed } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
@@ -19,6 +20,9 @@ function characters(value: unknown): CharacterSeed[] {
       name: typeof item.name === "string" ? item.name.trim().slice(0, 40) : "",
       role: typeof item.role === "string" ? item.role.trim().slice(0, 60) : "",
       note: typeof item.note === "string" ? item.note.trim().slice(0, 180) : "",
+      voiceSamples: Array.isArray(item.voiceSamples)
+        ? item.voiceSamples.filter((sample): sample is string => typeof sample === "string" && sample.trim().length > 0).map((sample) => sample.trim().slice(0, 160)).slice(0, 6)
+        : undefined,
     }))
     .filter((item) => item.name.length > 0)
     .slice(0, 12);
@@ -61,7 +65,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   project.toneTags = strings(body.toneTags, 6);
   project.characters = characters(body.characters);
   project.episodeSeeds = episodes(body.episodeSeeds);
+  project.styleGuide = strings(body.styleGuide, 12);
   project.overviewStatus = "ready";
   const saved = await saveProject(project, auth.actor.userId);
-  return NextResponse.json({ project: saved });
+  return NextResponse.json({ project: toProjectMetadata(saved) });
 }

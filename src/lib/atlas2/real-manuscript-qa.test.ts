@@ -78,7 +78,7 @@ describe("R0 writer protocol on real manuscripts", () => {
       ordinal: 1,
       label: `${project.manuscripts[0].title} · 분석본 v1`,
       kind: "manuscript",
-      text: project.manuscripts[0].content,
+      text: project.manuscripts[0].content || "",
       createdAt: 1,
     });
     const analyzed: Project = { ...project, sources: [source] };

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { archiveProject, getProject } from "@/lib/atlas2/store";
+import { archiveProject, getProjectMetadata } from "@/lib/atlas2/store";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 
 export const runtime = "nodejs";
@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const auth = await requireAtlas2Project(request, id, "read");
   if (!auth.ok) return auth.response;
-  const project = await getProject(id);
+  const project = await getProjectMetadata(id);
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
   return NextResponse.json({ project, role: auth.role });
 }

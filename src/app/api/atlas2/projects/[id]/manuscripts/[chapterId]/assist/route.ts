@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { runManuscriptAssist } from "@/lib/atlas2/ai";
-import { filterPreservedAlternatives } from "@/lib/atlas2/assist-apply";
+import { filterPreservedAlternatives, filterVoicePreservedAlternatives } from "@/lib/atlas2/assist-apply";
 import { createAssistSnapshot, publicAssistSnapshot } from "@/lib/atlas2/assist-store";
 import { findChapter } from "@/lib/atlas2/manuscript";
 import { getProject } from "@/lib/atlas2/store";
@@ -51,13 +51,14 @@ export async function POST(
     return NextResponse.json({ error: "저장된 원고 버전이 달라졌습니다. 저장 후 다시 요청하세요." }, { status: 409 });
   }
   if (!body.action || !ACTIONS.includes(body.action)) return NextResponse.json({ error: "지원하지 않는 편집 명령입니다." }, { status: 400 });
+  const bodyText = chapter.content || "";
   const start = Number(body.start);
   const end = Number(body.end);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > chapter.content.length) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > bodyText.length) {
     return NextResponse.json({ error: "도움을 받을 문장을 선택하세요." }, { status: 400 });
   }
   if (end - start > 4_000) return NextResponse.json({ error: "선택 영역은 4,000자까지 요청할 수 있습니다." }, { status: 413 });
-  const selectedText = chapter.content.slice(start, end);
+  const selectedText = bodyText.slice(start, end);
   let result: ManuscriptAssistResult;
   if (process.env.ATLAS2_E2E_STUB === "1") {
     result = {
@@ -73,11 +74,14 @@ export async function POST(
       project,
       action: body.action,
       selectedText,
-      before: chapter.content.slice(Math.max(0, start - 2_000), start),
-      after: chapter.content.slice(end, end + 2_000),
+      before: bodyText.slice(Math.max(0, start - 2_000), start),
+      after: bodyText.slice(end, end + 2_000),
     });
   }
-  result.alternatives = filterPreservedAlternatives(selectedText, result.alternatives);
+  const voices = project.characters.flatMap((character) => character.voiceSamples || []);
+  result.alternatives = body.action === "polish-dialogue" || body.action === "dialogue"
+    ? filterVoicePreservedAlternatives(selectedText, result.alternatives, voices)
+    : filterPreservedAlternatives(selectedText, result.alternatives);
   const stored = await createAssistSnapshot({
     projectId: id,
     chapterId,

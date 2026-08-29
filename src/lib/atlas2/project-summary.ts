@@ -18,7 +18,7 @@ export function buildProjectSummary(project: Project, role?: AtlasProjectRole): 
     role,
     recentChapterTitle: recent?.title,
     recentChapterId: recent?.id,
-    characterCount: live.reduce((sum, chapter) => sum + chapter.content.length, 0),
+    characterCount: live.reduce((sum, chapter) => sum + (typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0), 0),
     pendingCanonCount: pendingCanonCount(project.candidates),
     revalidationCount: revalidationCanonCount(project.candidates),
     archivedAt: project.archivedAt,

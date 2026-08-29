@@ -1,4 +1,5 @@
 import { isOverviewWritten } from "./overview-status";
+import { nearbyChapterIds, serialAskContextBlock } from "./serial-summaries";
 import { visibleChapters } from "./source-lifecycle";
 import type { SpanHit } from "./retrieval";
 import { buildSource, sourceOrdinalFromId } from "./spans";
@@ -54,8 +55,10 @@ function overviewSource(project: Project): Source | null {
 }
 
 function liveManuscriptSources(project: Project): Source[] {
-  return visibleChapters(project).flatMap((chapter) => {
-    if (chapter.content.trim().length < 10) return [];
+  const through = visibleChapters(project).at(-1)?.order;
+  const rawIds = nearbyChapterIds(project, through);
+  const raw = visibleChapters(project).flatMap((chapter) => {
+    if (!rawIds.has(chapter.id) || typeof chapter.content !== "string" || chapter.content.trim().length < 10) return [];
     const id = liveManuscriptSourceId(chapter.id);
     const source = buildSource({
       id,
@@ -71,6 +74,17 @@ function liveManuscriptSources(project: Project): Source[] {
     source.manuscriptVersion = chapter.version;
     return [source];
   });
+  const summaryText = serialAskContextBlock(project, through);
+  if (!summaryText.trim()) return raw;
+  const summary = buildSource({
+    id: "src_serial_summary",
+    ordinal: sourceOrdinalFromId("src_serial_summary"),
+    label: "장편 요약",
+    kind: "note",
+    text: summaryText,
+    createdAt: project.updatedAt,
+  });
+  return [summary, ...raw];
 }
 
 /** Live overview + current manuscripts, so 물어보기 does not depend on extract/approve. */

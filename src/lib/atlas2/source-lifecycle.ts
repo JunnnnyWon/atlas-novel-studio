@@ -10,6 +10,7 @@ import {
   type Source,
   type SourceState,
 } from "./types";
+import { approvedCanonAt } from "./temporal-canon";
 
 export type LifecycleReport = {
   projectId: string;
@@ -55,17 +56,20 @@ export function retrievalSources(project: Project): Source[] {
   return project.sources.filter(isActiveSource);
 }
 
-export function freshApprovedCanon(project: Project): CanonCandidate[] {
+export function freshApprovedCanon(project: Project, throughChapterOrder?: number): CanonCandidate[] {
+  let approved: CanonCandidate[];
   if (!sourceLifecycleV2Enabled()) {
-    return project.candidates.filter((candidate) => candidate.status === "approved");
+    approved = project.candidates.filter((candidate) => candidate.status === "approved");
+  } else {
+    const active = activeSourceIds(project);
+    approved = project.candidates.filter((candidate) => {
+      if (candidate.status !== "approved") return false;
+      const sourceIds = evidenceSourceIdsFor(candidate, project);
+      if (sourceIds.length === 0) return candidate.origin === "local";
+      return sourceIds.every((id) => active.has(id));
+    });
   }
-  const active = activeSourceIds(project);
-  return project.candidates.filter((candidate) => {
-    if (candidate.status !== "approved") return false;
-    const sourceIds = evidenceSourceIdsFor(candidate, project);
-    if (sourceIds.length === 0) return candidate.origin === "local";
-    return sourceIds.every((id) => active.has(id));
-  });
+  return approvedCanonAt({ ...project, candidates: approved }, throughChapterOrder);
 }
 
 export function attachSourceLifecycle(source: Source, extra: Partial<Source> = {}): Source {
