@@ -70,9 +70,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await page.getByRole("button", { name: "문장 다듬기" }).click();
     await expect(page.getByRole("heading", { name: /문장 다듬기|편집 의견/ })).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /적용|이 문장으로 바꾸기/ }).click();
-    const undo = page.getByTestId("assist-undo");
-    if (await undo.count()) await undo.click();
-    else await page.keyboard.press("ControlOrMeta+Z");
+    await page.keyboard.press("ControlOrMeta+Z");
     await expect(editor).toContainText("적용할 문장");
   });
 
