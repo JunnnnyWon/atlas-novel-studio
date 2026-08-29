@@ -40,7 +40,7 @@ export async function selectAllManuscript(page: Page) {
   await editor.waitFor({ state: "visible" });
   await editor.click();
   await page.evaluate(() => window.dispatchEvent(new Event("atlas:select-all")));
-  const polish = page.getByRole("button", { name: "문장 다듬기" });
+  const polish = page.getByRole("button", { name: /문장 다듬기|^윤문/ });
   try {
     await expect(polish).toBeEnabled({ timeout: 2_000 });
     return;
