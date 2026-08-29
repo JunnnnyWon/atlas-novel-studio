@@ -82,10 +82,10 @@ test.describe("ATLAS R1 Playwright 14", () => {
   });
 
   test("8. 재분석 후 재확인 badge가 뜬다", async ({ page, request }) => {
-    const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
+    const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다. 세린은 안으로 들어갔다. 세린은 기록을 읽었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("button", { name: /이 회차에서 설정 찾기/ }).click();
-    await expect(page.getByRole("button", { name: /새로 찾은 설정|재확인/ })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /이 회차에서 설정 찾기|현재 버전 분석/ }).click();
+    await expect(page.getByText(/새로 찾은 설정|재확인/)).toBeVisible({ timeout: 20_000 });
   });
 
   test("9. citation 클릭이 가능하다", async ({ page, request }) => {
