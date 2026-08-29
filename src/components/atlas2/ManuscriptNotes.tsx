@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { FE15 } from "@/lib/atlas2/studio-copy";
 
@@ -24,6 +24,9 @@ export function ManuscriptNotes({
   canAccept,
   flash,
   onAccepted,
+  onPrepareAccept,
+  onJumpToNote,
+  onNotesChange,
 }: {
   projectId: string;
   chapterId: string;
@@ -31,15 +34,22 @@ export function ManuscriptNotes({
   canAccept: boolean;
   flash: (message: string, error?: boolean) => void;
   onAccepted: () => void;
+  onPrepareAccept?: (note: Note) => Promise<{ contentRich?: Record<string, unknown> | null; content?: string } | null>;
+  onJumpToNote?: (note: Note) => void;
+  onNotesChange?: (notes: Note[]) => void;
 }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [kind, setKind] = useState<"comment" | "suggestion">("comment");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const onNotesChangeRef = useRef(onNotesChange);
+  onNotesChangeRef.current = onNotesChange;
+
   const load = useCallback(async () => {
     const response = await client.listNotes(projectId, chapterId);
     setNotes(response.notes);
+    onNotesChangeRef.current?.(response.notes.filter((note) => note.status === "open"));
   }, [projectId, chapterId]);
 
   useEffect(() => {
@@ -95,17 +105,30 @@ export function ManuscriptNotes({
       {openNotes.length === 0 ? (
         <p className="empty-note">열린 댓글이 없습니다.</p>
       ) : openNotes.map((note) => (
-        <div className="bible-item" key={note.id}>
+        <div className="bible-item" key={note.id} data-testid="note-anchor">
           <div className="t">{note.kind === "suggestion" ? "제안" : "댓글"}</div>
-          <div className="s">{note.selectedText ? `「${note.selectedText.slice(0, 40)}」` : `${note.start}–${note.end}`}</div>
+          <button type="button" className="text-command" onClick={() => onJumpToNote?.(note)}>
+            {note.selectedText ? `「${note.selectedText.slice(0, 40)}」` : `${note.start}–${note.end}`}
+          </button>
           <p>{note.body}</p>
           {canAccept && (
             <div className="btn-row">
               {note.kind === "suggestion" && (
                 <button className="btn btn-sm btn-approve" onClick={() => {
-                  void client.acceptNote(projectId, note.id)
-                    .then(() => { flash("제안을 반영했습니다."); onAccepted(); return load(); })
-                    .catch((error) => flash(error.message, true));
+                  void (async () => {
+                    const prepared = await onPrepareAccept?.(note);
+                    if (onPrepareAccept && !prepared) {
+                      flash("선택한 문장이 바뀌어 제안을 적용할 수 없습니다.", true);
+                      return;
+                    }
+                    await client.acceptNote(projectId, note.id, prepared || undefined);
+                    flash("제안을 반영했습니다.");
+                    onAccepted();
+                    await load();
+                  })().catch((error) => {
+                    flash((error as Error).message, true);
+                    onAccepted();
+                  });
                 }}>수락</button>
               )}
               <button className="btn btn-sm btn-ghost" onClick={() => {

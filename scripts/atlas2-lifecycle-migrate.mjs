@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 const apply = process.argv.includes("--apply");
 const rollback = process.argv.includes("--rollback");
+const dryRun = process.argv.includes("--dry-run") || (!apply && !rollback);
 const dataArg = process.argv.find((arg) => arg.startsWith("--data-dir="));
 const dataDir = resolve(dataArg?.slice("--data-dir=".length) || process.env.ATLAS2_DATA_DIR || ".atlas-data");
 const backupRoot = join(dataDir, "backups");
@@ -102,4 +103,4 @@ for (const file of files) {
   }
 }
 
-console.log(JSON.stringify({ dryRun: !apply && !rollback, apply, rollback, reports }, null, 2));
+console.log(JSON.stringify({ dryRun: dryRun && !rollback, apply, rollback, reports }, null, 2));

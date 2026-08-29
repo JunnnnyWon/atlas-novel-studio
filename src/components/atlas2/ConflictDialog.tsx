@@ -10,6 +10,10 @@ export type ConflictSides = {
   serverTitle: string;
   serverContent: string;
   serverVersion: number;
+  localUpdatedAt?: number;
+  serverUpdatedAt?: number;
+  localDeviceId?: string;
+  serverDeviceId?: string;
 };
 
 export function ConflictDialog({
@@ -58,8 +62,17 @@ export function ConflictDialog({
   return (
     <div className="studio-dialog conflict-dialog" role="dialog" aria-modal="true" aria-labelledby="conflict-title" ref={dialogRef}>
       <div className="studio-dialog-card">
-        <h2 id="conflict-title">충돌 해결 필요</h2>
+        <h2 id="conflict-title">다른 창에서 같은 회차가 수정되었습니다</h2>
         <p>다른 창의 저장과 지금 수정이 겹쳤습니다. 닫기 전에 어느 쪽을 남길지 고르세요.</p>
+        {(conflict.localUpdatedAt || conflict.serverUpdatedAt || conflict.localDeviceId || conflict.serverDeviceId) && (
+          <p className="dock-note">
+            내 수정 {conflict.localUpdatedAt ? new Date(conflict.localUpdatedAt).toLocaleString("ko-KR") : "방금"}
+            {conflict.localDeviceId ? ` · ${conflict.localDeviceId.slice(0, 8)}` : ""}
+            {" / "}
+            서버 {conflict.serverUpdatedAt ? new Date(conflict.serverUpdatedAt).toLocaleString("ko-KR") : `v${conflict.serverVersion}`}
+            {conflict.serverDeviceId ? ` · ${conflict.serverDeviceId.slice(0, 8)}` : ""}
+          </p>
+        )}
         <div className="conflict-diff">
           <section>
             <h3>내 수정본</h3>

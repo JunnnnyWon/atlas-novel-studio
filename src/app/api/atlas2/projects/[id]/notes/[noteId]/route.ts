@@ -9,6 +9,7 @@ import {
 import { replaceExactRange } from "@/lib/atlas2/assist-apply";
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import type { ManuscriptRichContent } from "@/lib/atlas2/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +33,12 @@ export async function POST(
   }
   const chapter = findChapter(project, note.chapterId);
   if (!chapter) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
+  let body: { contentRich?: Record<string, unknown> | null } = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
   const current = (chapter.content || "").slice(note.start, note.end);
   if (current !== note.selectedText || selectedTextHash(current) !== note.selectedTextHash) {
     return NextResponse.json({ error: STALE }, { status: 409 });
@@ -42,6 +49,7 @@ export async function POST(
     chapterId: chapter.id,
     baseVersion: chapter.version,
     content: nextContent,
+    contentRich: body.contentRich as ManuscriptRichContent | null | undefined,
     checkpoint: "manual",
   });
   if (!result.ok) return NextResponse.json({ error: STALE }, { status: 409 });

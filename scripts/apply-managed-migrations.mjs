@@ -51,15 +51,36 @@ async function createPgQuery(databaseUrl) {
   };
 }
 
+function defaultRollbacksDir() {
+  return resolve(process.cwd(), "db", "rollbacks");
+}
+
+export async function listRollbackFiles(rollbacksDir = defaultRollbacksDir()) {
+  const entries = await readdir(rollbacksDir, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".sql"))
+    .map((entry) => ({
+      name: entry.name,
+      path: resolve(rollbacksDir, entry.name)
+    }))
+    .sort((left, right) => right.name.localeCompare(left.name));
+}
+
 export async function applyManagedMigrations(options = {}) {
   const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL;
   validateDatabaseUrl(databaseUrl);
   const migrationsDir = options.migrationsDir ?? defaultMigrationsDir();
-  const files = await listMigrationFiles(migrationsDir);
+  const files = options.rollback
+    ? (await listRollbackFiles(options.rollbacksDir ?? defaultRollbacksDir())).slice(0, 1)
+    : await listMigrationFiles(migrationsDir);
+
+  if (files.length === 0 && options.rollback) {
+    throw new Error("No SQL rollbacks found");
+  }
 
   if (options.dryRun) {
     return {
-      status: "planned",
+      status: options.rollback ? "rollback-planned" : "planned",
       database: redactDatabaseUrl(databaseUrl),
       migrationCount: files.length,
       migrations: files.map((file) => file.name)
@@ -80,7 +101,7 @@ export async function applyManagedMigrations(options = {}) {
   }
 
   return {
-    status: "applied",
+    status: options.rollback ? "rolled-back" : "applied",
     database: redactDatabaseUrl(databaseUrl),
     migrationCount: files.length,
     migrations: files.map((file) => file.name)
@@ -101,6 +122,7 @@ async function main() {
   const args = new Set(process.argv.slice(2));
   const report = await applyManagedMigrations({
     dryRun: args.has("--dry-run"),
+    rollback: args.has("--rollback"),
     migrationsDir: process.env.ATLAS_MIGRATIONS_DIR || defaultMigrationsDir()
   });
 

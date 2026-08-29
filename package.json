@@ -55,6 +55,7 @@
     "db:migrate:managed:plan": "set -a; [ ! -f ../env ] || . ../env; [ ! -f env ] || . ./env; set +a; node scripts/apply-managed-migrations.mjs --dry-run --json",
     "db:atlas2:lifecycle:plan": "node scripts/atlas2-lifecycle-migrate.mjs --dry-run",
     "db:atlas2:lifecycle": "node scripts/atlas2-lifecycle-migrate.mjs --apply",
+    "db:atlas2:stage0": "node scripts/atlas2-stage0-audit.mjs",
     "db:atlas2:import": "node scripts/migrate-atlas2-json.mjs --apply",
     "db:atlas2:transfer-owner": "node scripts/transfer-atlas2-owner.mjs",
     "db:reset": "docker compose down -v"

@@ -29,7 +29,8 @@ export type AuditAction =
   | "canon.reject"
   | "canon.retire"
   | "assist.apply"
-  | "note.accept";
+  | "note.accept"
+  | "review.report";
 
 export type AuditEvent = {
   id: string;

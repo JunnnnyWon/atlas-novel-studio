@@ -9,7 +9,7 @@ const ACTION_LABEL: Record<string, string> = {
   "canon.reject": "설정 아님",
   "canon.retire": "설정 폐기",
   "assist.apply": "문장 적용",
-  "note.accept": "제안 수락",
+  "review.report": "잘못된 지적 신고",
 };
 
 export function ActivityDialog({
@@ -53,7 +53,7 @@ export function ActivityDialog({
               <li key={event.id} className="bible-item" data-testid="audit-event">
                 <div className="t">{ACTION_LABEL[event.action] || event.action}</div>
                 <div className="s">
-                  {new Date(event.createdAt).toLocaleString("ko-KR")}
+                  {event.actorId} · {new Date(event.createdAt).toLocaleString("ko-KR")}
                   {event.candidateId ? ` · 설정 ${event.candidateId}` : ""}
                   {event.chapterId ? ` · 회차 ${event.chapterId}` : ""}
                   {event.rangeHash ? ` · 범위 ${event.rangeHash.slice(0, 8)}` : ""}

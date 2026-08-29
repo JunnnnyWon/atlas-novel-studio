@@ -44,9 +44,9 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
   const chapter = findChapter(project, draft.chapterId);
   if (!chapter) return NextResponse.json({ error: "회차를 찾을 수 없습니다." }, { status: 404 });
-  const title = resolution === "merged" && typeof body.title === "string" ? body.title : draft.title;
-  const content = resolution === "merged" && typeof body.content === "string" ? body.content : draft.content;
-  const contentRich = resolution === "merged" && body.contentRich !== undefined ? body.contentRich : draft.contentRich;
+  const title = typeof body.title === "string" ? body.title : draft.title;
+  const content = typeof body.content === "string" ? body.content : draft.content;
+  const contentRich = body.contentRich !== undefined ? body.contentRich : draft.contentRich;
   const result = updateChapter({
     project,
     chapterId: chapter.id,

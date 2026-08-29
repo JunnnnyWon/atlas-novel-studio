@@ -168,10 +168,16 @@ describe("FE-15 studio copy", () => {
     expect(studioSource).toContain("FE15.submissionPack");
     expect(studioSource).toContain("FE15.membersSoon");
     expect(studioSource).toContain("FE15.activity");
+    expect(studioSource).toContain("저장하지 않은 개요가 있습니다");
+    expect(studioSource).toContain("permanent-delete-chapter");
     expect(studioSource).not.toContain("준비 중");
     expect(editorSource).toContain("문장 다듬기");
     expect(editorSource).toContain("data-testid=\"assist-undo\"");
     expect(editorSource).toContain("data-testid=\"primary-toolbar\"");
+    expect(editorSource).toContain("잘못된 지적 신고");
+    expect(editorSource).toContain("contentRich");
+    expect(editorSource).toContain("note-gutter-anchor");
+    expect(editorSource).toContain("getNoteMarks");
     expect(dockSource).toContain("설정·연속성 점검");
   });
 });
@@ -194,5 +200,7 @@ describe("studio theme and chapter delete helpers", () => {
     expect(chapterListSource).toContain("deleteChapter");
     expect(chapterListSource).toContain("회차 삭제");
     expect(chapterListSource).toContain("chapter-item-delete");
+    expect(chapterListSource).toContain("mergeChapters");
+    expect(chapterListSource).toContain("다음 회차와 합치기");
   });
 });

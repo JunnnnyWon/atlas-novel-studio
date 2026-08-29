@@ -2,7 +2,8 @@
 // Honest about what it is: lexical token + character-bigram overlap
 // (a real embedding provider can be swapped in later).
 
-import { freshApprovedCanon, retrievalSources } from "./source-lifecycle";
+import { preferredCanonForAsk } from "./ask-scope";
+import { freshApprovedCanon, retrievalSources, visibleChapters } from "./source-lifecycle";
 import type { CanonCandidate, Project, SourceSpan } from "./types";
 import { cosine, EMBEDDING_MODEL, embedOne, embedTexts, hasEmbeddings } from "./embeddings";
 import { loadVectors, saveVectors, type VecStore } from "./store";
@@ -58,12 +59,24 @@ export function retrieveSpans(project: Project, query: string, k = 6): SpanHit[]
 
 export type CanonHit = { canon: CanonCandidate; score: number };
 
+function throughOrderOf(project: Project): number | undefined {
+  const orders = visibleChapters(project).map((chapter) => chapter.order);
+  if (orders.length === 0) return undefined;
+  return Math.max(...orders);
+}
+
+function preferredCanonIds(project: Project, query: string): Set<string> {
+  return new Set(preferredCanonForAsk(project, throughOrderOf(project), query).map((candidate) => candidate.id));
+}
+
 export function retrieveCanon(project: Project, query: string, k = 6): CanonHit[] {
   const queryTokens = new Set(tokenize(query));
+  const preferred = preferredCanonIds(project, query);
   return freshApprovedCanon(project)
     .map((canon) => ({
       canon,
-      score: score(queryTokens, `${canon.title} ${canon.statement} ${canon.detail ?? ""} ${canon.tags.join(" ")}`),
+      score: score(queryTokens, `${canon.title} ${canon.statement} ${canon.detail ?? ""} ${canon.tags.join(" ")}`)
+        + (preferred.has(canon.id) ? 1 : 0),
     }))
     .filter((h) => h.score > 0)
     .sort((a, b) => b.score - a.score)
@@ -150,14 +163,15 @@ export async function retrieveHybrid(
   }
   spanScored.sort((a, b) => b.score - a.score);
 
+  const preferred = preferredCanonIds(project, query);
   const canonScored: CanonHit[] = [];
   for (const c of freshApprovedCanon(project)) {
     const cached = store.items[c.id];
     if (!cached) continue;
     const cos = Math.max(0, cosine(qvec, cached.vec));
     const lex = (lexCanonScore.get(c.id) || 0) / maxLexCanon;
-    const fused = 0.75 * cos + 0.25 * lex;
-    if (fused > 0.08) canonScored.push({ canon: c, score: fused });
+    const fused = 0.75 * cos + 0.25 * lex + (preferred.has(c.id) ? 0.2 : 0);
+    if (fused > 0.08 || preferred.has(c.id)) canonScored.push({ canon: c, score: fused });
   }
   canonScored.sort((a, b) => b.score - a.score);
 

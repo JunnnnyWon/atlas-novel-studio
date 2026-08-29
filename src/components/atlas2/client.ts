@@ -388,8 +388,21 @@ export const client = {
   discardRecoveryDraft: (id: string, rid: string) =>
     jsonFetch<{ ok: true }>(`${BASE}/projects/${id}/recovery-drafts/${rid}`, { method: "DELETE" }),
 
-  deleteChapter: (id: string, chapterId: string) =>
-    jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/manuscripts/${chapterId}`, { method: "DELETE" }),
+  deleteChapter: (id: string, chapterId: string, options?: { permanent?: boolean }) =>
+    jsonFetch<{ project: Project }>(`${BASE}/projects/${id}/manuscripts/${chapterId}${options?.permanent ? "?permanent=1" : ""}`, { method: "DELETE" }),
+
+  mergeChapters: (id: string, chapterId: string, withChapterId: string) =>
+    jsonFetch<{ project: Project; chapter: { id: string; version: number; updatedAt: number } }>(
+      `${BASE}/projects/${id}/manuscripts/${chapterId}/merge`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ withChapterId }) },
+    ),
+
+  patchReviewIssue: (id: string, input: { reviewId: string; issueId: string; resolution: "open" | "ignored" | "resolved" | "reported" }) =>
+    jsonFetch<{ ok: true; issue: { id: string; resolution?: string } }>(`${BASE}/projects/${id}/reviews/issues`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
 
   applyManuscriptAssist: (
     id: string,
@@ -622,10 +635,10 @@ export const client = {
       body: JSON.stringify(input),
     }),
 
-  acceptNote: (id: string, noteId: string) =>
+  acceptNote: (id: string, noteId: string, input?: { contentRich?: Record<string, unknown> | null; content?: string }) =>
     jsonFetch<{ ok: true; chapter: { id: string; version: number; updatedAt: number } }>(
       `${BASE}/projects/${id}/notes/${noteId}`,
-      { method: "POST" },
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input || {}) },
     ),
 
   dismissNote: (id: string, noteId: string) =>

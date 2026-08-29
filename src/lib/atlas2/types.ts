@@ -106,7 +106,7 @@ export const REVIEW_CATEGORY_LABEL: Record<ReviewCategory, string> = {
   relationship: "관계선",
 };
 
-export type ReviewIssueResolution = "open" | "ignored" | "resolved";
+export type ReviewIssueResolution = "open" | "ignored" | "resolved" | "reported";
 
 export type ReviewIssue = {
   id: string;

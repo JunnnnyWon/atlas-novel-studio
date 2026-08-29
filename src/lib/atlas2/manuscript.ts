@@ -1,6 +1,7 @@
-import { plainTextFromTipTapJson } from "./manuscript-plain";
+import { plainTextFromTipTapJson, plainTextToTipTapDoc } from "./manuscript-plain";
 import { manuscriptChecksum } from "./checksum";
 import { newId } from "./store";
+import { softDeleteChapter } from "./source-lifecycle";
 import type {
   ChapterWorkflowStatus,
   ManuscriptChapter,
@@ -118,4 +119,36 @@ export function updateChapter(input: {
 
   if (contentTouched && input.checkpoint === "ai-apply") appendManuscriptRevision(input.project, chapter, "after-ai-apply");
   return { ok: true, chapter };
+}
+
+/** Merge two adjacent live chapters into the earlier one, then soft-delete the later. */
+export function mergeAdjacentChapters(project: Project, keepId: string, dropId: string): {
+  ok: true;
+  chapter: ManuscriptChapter;
+} | { ok: false; reason: "not-found" | "not-adjacent" } {
+  const keep = findChapter(project, keepId);
+  const drop = findChapter(project, dropId);
+  if (!keep || !drop) return { ok: false, reason: "not-found" };
+  if (Math.abs(keep.order - drop.order) !== 1) return { ok: false, reason: "not-adjacent" };
+  const first = keep.order <= drop.order ? keep : drop;
+  const second = keep.order <= drop.order ? drop : keep;
+  appendManuscriptRevision(project, first, "manual");
+  const firstDoc = first.contentRich && first.contentRich.type === "doc"
+    ? first.contentRich
+    : plainTextToTipTapDoc(first.content || "");
+  const secondDoc = second.contentRich && second.contentRich.type === "doc"
+    ? second.contentRich
+    : plainTextToTipTapDoc(second.content || "");
+  const firstBlocks = Array.isArray(firstDoc.content) ? firstDoc.content : [];
+  const secondBlocks = Array.isArray(secondDoc.content) ? secondDoc.content : [];
+  first.contentRich = {
+    type: "doc",
+    content: [...firstBlocks, ...secondBlocks],
+  };
+  first.content = plainTextFromTipTapJson(first.contentRich) || `${first.content || ""}${second.content ? `\n\n${second.content}` : ""}`;
+  first.version += 1;
+  first.updatedAt = Date.now();
+  const deleted = softDeleteChapter(project, second.id);
+  if (!deleted.ok) return { ok: false, reason: "not-found" };
+  return { ok: true, chapter: first };
 }
