@@ -179,6 +179,10 @@ describe("FE-15 studio copy", () => {
     expect(editorSource).toContain("note-gutter-anchor");
     expect(editorSource).toContain("getNoteMarks");
     expect(dockSource).toContain("설정·연속성 점검");
+    expect(dockSource).toContain("이 결과 지우기");
+    expect(dockSource).toContain("review-excerpt");
+    expect(dockSource).toContain("AskAnswerBody");
+    expect(dockSource).not.toContain("prose prose-compact cite-jump");
   });
 });
 
@@ -202,5 +206,8 @@ describe("studio theme and chapter delete helpers", () => {
     expect(chapterListSource).toContain("chapter-item-delete");
     expect(chapterListSource).toContain("mergeChapters");
     expect(chapterListSource).toContain("다음 회차와 합치기");
+    expect(chapterListSource).toContain("chapter-item-actions");
+    expect(chapterListSource).toContain("chapter-item-merge-slot");
+    expect(chapterListSource).toContain("data-active");
   });
 });

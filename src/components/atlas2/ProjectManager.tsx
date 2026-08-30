@@ -268,8 +268,10 @@ export function ProjectManager({
             <h2 id="archived-heading" className="lbl">보관한 작품 · 30일</h2>
             <div className="recent-grid">
               {archived.map((project) => (
-                <article key={project.id} className="recent-card">
-                  <div className="rt">{project.title || "제목 없음"}</div>
+                <article key={project.id} className="recent-card recent-card-archived">
+                  <div className="recent-card-open">
+                    <div className="rt">{project.title || "제목 없음"}</div>
+                  </div>
                   <div className="recent-card-actions">
                     <button type="button" className="btn btn-sm" onClick={() => onRestore(project.id)} disabled={!!busy}>{FE15.restore}</button>
                   </div>

@@ -25,6 +25,8 @@ import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
 import { FE15 } from "@/lib/atlas2/studio-copy";
 import { defaultAskScope } from "@/lib/atlas2/ask-scope";
+import { formatAskAnswer, type AskSpan } from "@/lib/atlas2/ask-answer-format";
+import { isOpenReviewIssue } from "@/lib/atlas2/review-issues";
 
 export const DOCK_TABS: { key: DockPanel; label: string }[] = [
   { key: "canon", label: "설정" },
@@ -376,7 +378,7 @@ function AnswerCard({ a, spanIndex, onJumpToCitation, onFollowUp, onPin, onSaveC
         {a.stale && <span className="badge">이전 근거</span>}
         {a.pinned && <span className="badge">고정</span>}
       </div>
-      <div className="answer">{a.answer}</div>
+      <div className="answer"><AskAnswerBody text={a.answer} /></div>
       {a.uncertainty && <div className="uncertain">참고 · {a.uncertainty}</div>}
       {a.citations.length > 0 && (
         <div className="cite-list">
@@ -483,12 +485,83 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
           )}
         </div>
       )}
-      {project.reviews.map((r) => <ReviewCard key={r.id} r={r} onJump={onJumpToCitation} />)}
+      {project.reviews.map((r) => (
+        <ReviewCard
+          key={r.id}
+          r={r}
+          readOnly={readOnly}
+          onJump={onJumpToCitation}
+          onDismissIssue={(issueId) => {
+            void client.patchReviewIssue(project.id, { reviewId: r.id, issueId, resolution: "ignored" })
+              .then(() => setProject({
+                ...project,
+                reviews: project.reviews.map((item) => item.id === r.id
+                  ? { ...item, issues: item.issues.map((issue) => issue.id === issueId ? { ...issue, resolution: "ignored" as const } : issue) }
+                  : item),
+              }))
+              .catch((error) => flash((error as Error).message, true));
+          }}
+          onRemove={() => {
+            if (!window.confirm("이 점검 결과를 지울까요?")) return;
+            void client.deleteReview(project.id, r.id)
+              .then(() => setProject({ ...project, reviews: project.reviews.filter((item) => item.id !== r.id) }))
+              .catch((error) => flash((error as Error).message, true));
+          }}
+        />
+      ))}
     </div>
   );
 }
 
-function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: ContextCitation) => void }) {
+function AskSpans({ spans }: { spans: AskSpan[] }) {
+  return (
+    <>
+      {spans.map((span, index) => {
+        if (span.type === "strong") return <strong key={index}>{span.text}</strong>;
+        if (span.type === "em") return <em key={index}>{span.text}</em>;
+        if (span.type === "code") return <code key={index}>{span.text}</code>;
+        return <span key={index}>{span.text}</span>;
+      })}
+    </>
+  );
+}
+
+function AskAnswerBody({ text }: { text: string }) {
+  const blocks = formatAskAnswer(text);
+  if (blocks.length === 0) return null;
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.type === "heading") return <h3 key={index}>{block.text}</h3>;
+        if (block.type === "list") {
+          return (
+            <ul key={index}>
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex}><AskSpans spans={item} /></li>
+              ))}
+            </ul>
+          );
+        }
+        return <p key={index}><AskSpans spans={block.spans} /></p>;
+      })}
+    </>
+  );
+}
+
+function ReviewCard({
+  r,
+  readOnly,
+  onJump,
+  onDismissIssue,
+  onRemove,
+}: {
+  r: DraftReview;
+  readOnly: boolean;
+  onJump?: (citation: ContextCitation) => void;
+  onDismissIssue: (issueId: string) => void;
+  onRemove: () => void;
+}) {
+  const openIssues = r.issues.filter(isOpenReviewIssue);
   return (
     <div className="panel panel-v2">
       <div className="panel-title panel-title-v2">
@@ -502,7 +575,7 @@ function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: Context
         </p>
       )}
       <p className="cand-statement">{r.summary}</p>
-      {r.issues.map((i) => (
+      {openIssues.map((i) => (
         <div className="cand" key={i.id}>
           <div className="cand-head">
             <span className={`sev ${i.severity}`}><span className="tick" />{i.severity === "critical" ? "꼭 확인" : i.severity === "warning" ? "주의" : "참고"}</span>
@@ -511,7 +584,7 @@ function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: Context
           </div>
           <div className="cand-statement">{i.detail}</div>
           {i.excerpt && (
-            <button type="button" className="prose prose-compact cite-jump" onClick={() => onJump?.({
+            <button type="button" className="review-excerpt cite-jump" onClick={() => onJump?.({
               ref: i.excerpt as string,
               kind: "source",
               id: r.chapterId || "",
@@ -524,8 +597,19 @@ function ReviewCard({ r, onJump }: { r: DraftReview; onJump?: (citation: Context
             </button>
           )}
           {i.suggestion && <div className="s suggestion-text">→ {i.suggestion}</div>}
+          {!readOnly && (
+            <div className="btn-row">
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onDismissIssue(i.id)}>삭제</button>
+            </div>
+          )}
         </div>
       ))}
+      {openIssues.length === 0 && <p className="dock-note">남은 점검 항목이 없습니다.</p>}
+      {!readOnly && (
+        <div className="btn-row">
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onRemove}>이 결과 지우기</button>
+        </div>
+      )}
     </div>
   );
 }

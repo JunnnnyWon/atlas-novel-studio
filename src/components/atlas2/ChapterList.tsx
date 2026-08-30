@@ -159,67 +159,73 @@ export function ChapterList({
       >
         <div style={{ height: windowed.height, position: "relative" }}>
           <div style={{ transform: `translateY(${windowed.offsetY}px)` }}>
-            {filtered.slice(windowed.start, windowed.end).map((chapter) => (
-              <div
-                key={chapter.id}
-                className="chapter-item-row"
-                style={{ height: CHAPTER_ROW_HEIGHT_PX }}
-                draggable={!readOnly}
-                onDragStart={() => setDraggingId(chapter.id)}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={() => void dropOn(chapter)}
-              >
-                <button
-                  type="button"
-                  className="chapter-item chapter-item-v2"
-                  aria-current={chapter.id === activeId}
-                  onClick={() => onSelect(chapter.id)}
+            {filtered.slice(windowed.start, windowed.end).map((chapter) => {
+              const canMerge = filtered.some((item) => item.order === chapter.order + 1);
+              return (
+                <div
+                  key={chapter.id}
+                  className="chapter-item-row"
+                  data-active={chapter.id === activeId ? "true" : undefined}
+                  style={{ height: CHAPTER_ROW_HEIGHT_PX }}
+                  draggable={!readOnly}
+                  onDragStart={() => setDraggingId(chapter.id)}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={() => void dropOn(chapter)}
                 >
-                  <strong>{chapter.title}</strong>
-                  <span>
-                    {CHAPTER_WORKFLOW_LABEL[chapter.workflowStatus || "draft"]}
-                    {" · "}
-                    {typeof chapter.content === "string" ? chapter.content.length.toLocaleString() : (chapter.characterCount || 0).toLocaleString()}자
-                    {chapter.targetCharacters ? ` / ${chapter.targetCharacters.toLocaleString()}` : ""}
-                  </span>
-                </button>
-                {!readOnly && (
-                  <>
-                    <select
-                      className="chapter-status-select"
-                      aria-label={`${chapter.title} 상태`}
-                      value={chapter.workflowStatus || "draft"}
-                      onChange={(event) => void patchChapter(chapter, { workflowStatus: event.target.value as ChapterWorkflowStatus })}
-                    >
-                      {CHAPTER_WORKFLOW_STATUSES.map((item) => (
-                        <option key={item} value={item}>{CHAPTER_WORKFLOW_LABEL[item]}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="icon-command danger chapter-item-delete"
-                      title="회차 삭제"
-                      aria-label={`${chapter.title} 삭제`}
-                      onClick={() => void removeChapter(chapter)}
-                    >
-                      ×
-                    </button>
-                    {filtered.some((item) => item.order === chapter.order + 1) && (
+                  <button
+                    type="button"
+                    className="chapter-item chapter-item-v2"
+                    aria-current={chapter.id === activeId}
+                    onClick={() => onSelect(chapter.id)}
+                  >
+                    <strong>{chapter.title}</strong>
+                    <span>
+                      {CHAPTER_WORKFLOW_LABEL[chapter.workflowStatus || "draft"]}
+                      {" · "}
+                      {typeof chapter.content === "string" ? chapter.content.length.toLocaleString() : (chapter.characterCount || 0).toLocaleString()}자
+                      {chapter.targetCharacters ? ` / ${chapter.targetCharacters.toLocaleString()}` : ""}
+                    </span>
+                  </button>
+                  {!readOnly && (
+                    <div className="chapter-item-actions">
+                      <select
+                        className="chapter-status-select"
+                        aria-label={`${chapter.title} 상태`}
+                        value={chapter.workflowStatus || "draft"}
+                        onChange={(event) => void patchChapter(chapter, { workflowStatus: event.target.value as ChapterWorkflowStatus })}
+                      >
+                        {CHAPTER_WORKFLOW_STATUSES.map((item) => (
+                          <option key={item} value={item}>{CHAPTER_WORKFLOW_LABEL[item]}</option>
+                        ))}
+                      </select>
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost chapter-item-merge"
-                        data-testid="merge-next-chapter"
-                        title="다음 회차와 합치기"
-                        aria-label="다음 회차와 합치기"
-                        onClick={() => void mergeWithNext(chapter)}
+                        className="icon-command danger chapter-item-delete"
+                        title="회차 삭제"
+                        aria-label={`${chapter.title} 삭제`}
+                        onClick={() => void removeChapter(chapter)}
                       >
-                        합치기
+                        ×
                       </button>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
+                      {canMerge ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost chapter-item-merge"
+                          data-testid="merge-next-chapter"
+                          title="다음 회차와 합치기"
+                          aria-label="다음 회차와 합치기"
+                          onClick={() => void mergeWithNext(chapter)}
+                        >
+                          합치기
+                        </button>
+                      ) : (
+                        <span className="chapter-item-merge-slot" aria-hidden="true" />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
         {project.manuscripts.length === 0 && (

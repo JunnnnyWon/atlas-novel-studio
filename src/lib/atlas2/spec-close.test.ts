@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { actorInRollout, rolloutPercent, rolloutStage, sourceLifecycleV2Enabled } from "./flags";
 import { dropIndexFromPointer, CHAPTER_ROW_HEIGHT_PX } from "./chapter-workflow";
 import { mergeAdjacentChapters } from "./manuscript";
-import { patchReviewIssue } from "./review-issues";
+import { patchReviewIssue, removeReview, isOpenReviewIssue } from "./review-issues";
 import { characterIdForQuestion, preferredCanonForAsk, scopedProjectForAsk } from "./ask-scope";
 import { retrieveCanon } from "./retrieval";
 import { chapterDeleteImpact, softDeleteChapter } from "./source-lifecycle";
@@ -123,6 +123,10 @@ describe("review issue patch", () => {
     });
     expect(patchReviewIssue(current, "rev-1", "iss-1", "ignored")?.resolution).toBe("ignored");
     expect(patchReviewIssue(current, "rev-1", "iss-1", "reported")?.resolution).toBe("reported");
+    expect(isOpenReviewIssue(current.reviews[0].issues[0])).toBe(false);
+    expect(removeReview(current, "rev-1")).toBe(true);
+    expect(current.reviews).toHaveLength(0);
+    expect(removeReview(current, "rev-1")).toBe(false);
   });
 });
 

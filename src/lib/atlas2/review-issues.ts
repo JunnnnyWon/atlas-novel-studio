@@ -19,3 +19,14 @@ export function patchReviewIssue(
   issue.resolution = resolution;
   return issue;
 }
+
+export function isOpenReviewIssue(issue: ReviewIssue): boolean {
+  return !issue.resolution || issue.resolution === "open";
+}
+
+export function removeReview(project: Project, reviewId: string): boolean {
+  const index = project.reviews.findIndex((item) => item.id === reviewId);
+  if (index < 0) return false;
+  project.reviews.splice(index, 1);
+  return true;
+}

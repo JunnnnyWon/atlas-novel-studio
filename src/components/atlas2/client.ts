@@ -404,6 +404,9 @@ export const client = {
       body: JSON.stringify(input),
     }),
 
+  deleteReview: (id: string, reviewId: string) =>
+    jsonFetch<{ ok: true }>(`${BASE}/projects/${id}/reviews?reviewId=${encodeURIComponent(reviewId)}`, { method: "DELETE" }),
+
   applyManuscriptAssist: (
     id: string,
     chapterId: string,

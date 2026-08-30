@@ -145,9 +145,10 @@ export function contextMessages(
         "저장된 개요와 원고는 작가가 준 자료입니다. 승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요. " +
         "인물 질문이거나 관계 질문이면 회차 시점의 knowledge·relationship 설정을 다른 설정보다 먼저 쓰세요. " +
         "근거에 없는 사실은 단정하지 말고, 불확실하면 uncertainty에 적으세요. " +
+        "answer는 문단을 빈 줄로 나누고, 목록은 - 로, 핵심어는 **강조**로 적으세요. 한 덩어리 평문은 쓰지 마세요. " +
         "답변에 사용한 근거의 id를 citations에 넣습니다. 개요를 썼으면 id는 overview 입니다. 다음 JSON만 반환하세요:\n" +
         `{
-  "answer": "근거 기반 답변",
+  "answer": "근거 기반 답변. 문단을 나누고 핵심은 **강조**하세요.",
   "citations": [{"kind":"canon|source","id":"근거 id","text":"인용한 근거 요지"}],
   "uncertainty": "선택: 불확실/누락된 부분"
 }`,
