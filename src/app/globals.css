@@ -2125,6 +2125,12 @@ html[data-theme="light"] .studio-fab-button,
 .studio-root[data-theme="light"] .studio-dock-scrim {
   background: rgba(27, 36, 34, 0.16);
 }
+@media (min-width: 860px) {
+  .studio-dock-scrim {
+    pointer-events: none;
+    background: transparent;
+  }
+}
 .studio-dock-overlay .studio-dock-sheet {
   position: relative;
   z-index: 1;

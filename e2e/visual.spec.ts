@@ -63,7 +63,8 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1024, height: 1366 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "설정", exact: true }).click();
+    await page.getByTestId("studio-side-panel").click();
+    await page.getByRole("menuitem", { name: "설정", exact: true }).click();
     await expect(page.getByRole("heading", { name: "설정집" })).toBeVisible();
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-dock-1024.png", screenshotOptions);

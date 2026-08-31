@@ -314,6 +314,7 @@ describe("writing compose and chapter list width", () => {
     expect(cssSource).toContain("width: 380px");
     expect(cssSource).toContain("max-height: 50dvh");
     expect(cssSource).toContain(".studio-fab");
+    expect(cssSource).toMatch(/@media \(min-width: 860px\) \{\s*\.studio-dock-scrim \{[\s\S]*?pointer-events: none;/);
     expect(dockSource).toContain("dock-handle");
     expect(dockSource).toContain("{ key: \"chapters\", label: \"회차\" }");
     expect(dockSource).toContain("aria-haspopup=\"menu\"");

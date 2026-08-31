@@ -1,18 +1,18 @@
 import { test, expect } from "@playwright/test";
-import { BETA_OK, createProjectViaApi, openStudio } from "./helpers";
+import { BETA_OK, createProjectViaApi, openDockPanel, openStudio } from "./helpers";
 
 test.describe("spec close leftovers", () => {
   test("개요를 바꾸면 닫기 전에 확인한다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, "E2E픽스처 문장. 개요 dirty.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "개요" }).click();
+    await openDockPanel(page, "overview");
     await page.getByRole("textbox", { name: "작품 제목" }).fill("바뀐 제목");
     await expect(page.getByTestId("overview-dirty")).toBeVisible();
     page.once("dialog", (dialog) => {
       expect(dialog.message()).toContain("저장하지 않은 개요");
       void dialog.dismiss();
     });
-    await page.locator(".studio-dock-scrim").click();
+    await page.locator(".dock-close").click();
     await expect(page.getByTestId("overview-dirty")).toBeVisible();
   });
 
@@ -23,6 +23,7 @@ test.describe("spec close leftovers", () => {
       data: { title: "2화" },
     });
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
+    await openDockPanel(page, "chapters");
     await expect(page.getByTestId("merge-next-chapter").first()).toBeVisible();
   });
 

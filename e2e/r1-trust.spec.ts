@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { BETA_OK, FIXTURE, createProjectViaApi, openStudio, selectAllManuscript, unlock } from "./helpers";
+import { BETA_OK, FIXTURE, createProjectViaApi, openDockPanel, openStudio, selectAllManuscript, unlock } from "./helpers";
 
 test.describe("ATLAS R1 Playwright 14", () => {
   test("1. 잘못된 베타 코드는 gate를 유지하고 오류를 보여 준다", async ({ page }) => {
@@ -75,7 +75,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
   test("7. 12,000자 점검 coverage를 보여 준다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE.repeat(800)}`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: /점검/ }).click();
+    await openDockPanel(page, "review");
     await page.getByRole("button", { name: "이 회차 점검하기" }).click();
     await expect(page.getByTestId("review-coverage")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("review-coverage")).toContainText("자");
@@ -91,7 +91,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
   test("9. citation 클릭이 가능하다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, `${FIXTURE}세린은 기록관의 문을 열었다.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "물어보기" }).click();
+    await openDockPanel(page, "ask");
     await page.getByRole("textbox", { name: "질문" }).fill("무슨 내용이야?");
     await page.getByRole("button", { name: "물어보기" }).click();
     await expect(page.locator(".answer").first()).toBeVisible({ timeout: 15_000 });
@@ -126,7 +126,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await page.setViewportSize({ width: 1024, height: 1366 });
     const created = await createProjectViaApi(request, `${FIXTURE}태블릿.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("tab", { name: "설정", exact: true }).click();
+    await openDockPanel(page, "canon");
     await expect(page.getByRole("tab", { name: "설정", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 

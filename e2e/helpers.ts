@@ -78,6 +78,20 @@ export async function openStudio(page: Page, projectId: string, chapterId?: stri
   await expect(page.locator("#manuscript-editor")).toBeVisible({ timeout: 20_000 });
 }
 
+const DOCK_MENU = {
+  chapters: "회차",
+  canon: "설정",
+  ask: "물어보기",
+  review: "설정·연속성 점검",
+  overview: "개요",
+  assist: "다듬기",
+} as const;
+
+export async function openDockPanel(page: Page, panel: keyof typeof DOCK_MENU) {
+  await page.getByTestId("studio-side-panel").click();
+  await page.getByRole("menuitem", { name: DOCK_MENU[panel], exact: true }).click();
+}
+
 /** Linux CI does not always turn Meta/Control+A into a ProseMirror selection. */
 export async function selectAllManuscript(page: Page) {
   const editor = page.locator("#manuscript-editor [contenteditable='true']").first();
