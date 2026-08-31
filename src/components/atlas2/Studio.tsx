@@ -19,11 +19,11 @@ import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
 import { chapterDeleteImpact } from "@/lib/atlas2/source-lifecycle";
 import { writeLastStudio } from "@/lib/atlas2/last-studio";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
-import { ChapterList } from "./ChapterList";
 import { ThemeToggle } from "./ThemeToggle";
-import { Dock, DockTabs, ExportDialog, SourcesDialog } from "./Dock";
+import { Dock, DockLauncher, ExportDialog, SourcesDialog } from "./Dock";
 import { InboxOverlay } from "./InboxOverlay";
-import { ManuscriptEditor, type LiveDraft } from "./ManuscriptEditor";
+import { ManuscriptEditor, type LiveDraft, type WritingChrome } from "./ManuscriptEditor";
+import type { AssistSession } from "./AssistResultPanel";
 import { MembersDialog } from "./MembersDialog";
 import { ActivityDialog } from "./ActivityDialog";
 import { useAtlasSession } from "./useAtlasSession";
@@ -44,8 +44,9 @@ export function Studio() {
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [draft, setDraft] = useState<LiveDraft | null>(null);
+  const [writingChrome, setWritingChrome] = useState<WritingChrome | null>(null);
+  const [assistSession, setAssistSession] = useState<AssistSession | null>(null);
   const [workMenu, setWorkMenu] = useState(false);
-  const [chapterMenu, setChapterMenu] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -59,6 +60,7 @@ export function Studio() {
   const [coarsePointer, setCoarsePointer] = useState(false);
   const overviewKickRef = useRef<string | null>(null);
   const overviewDirtyRef = useRef(false);
+  const lastPanelRef = useRef<DockPanel>("chapters");
   const rootRef = useRef<HTMLDivElement>(null);
 
   const flash = useCallback((msg: string, err = false) => {
@@ -95,8 +97,7 @@ export function Studio() {
     if (!root) return;
     const measure = () => {
       const topbar = root.querySelector(".studio-topbar");
-      const tabs = root.querySelector(".studio-dock-tabs");
-      const height = (topbar?.getBoundingClientRect().height || 0) + (tabs?.getBoundingClientRect().height || 0);
+      const height = topbar?.getBoundingClientRect().height || 0;
       root.style.setProperty("--studio-chrome-h", `${Math.round(height)}px`);
     };
     measure();
@@ -107,7 +108,7 @@ export function Studio() {
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [project, workMenu, chapterMenu, search.focus]);
+  }, [project, workMenu, search.focus]);
 
   const go = useCallback((
     next: { chapterId?: string | null; search?: Partial<StudioSearch> },
@@ -137,17 +138,15 @@ export function Studio() {
   }, [go, projectId, router, search.panel]);
 
   useEffect(() => {
-    if (!workMenu && !chapterMenu) return;
+    if (!workMenu) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest(".studio-popover, .chapter-switcher, [aria-expanded='true']")) return;
+      if (target?.closest(".studio-popover, [aria-expanded='true']")) return;
       setWorkMenu(false);
-      setChapterMenu(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setWorkMenu(false);
-      setChapterMenu(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -155,7 +154,7 @@ export function Studio() {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [chapterMenu, workMenu]);
+  }, [workMenu]);
 
   useEffect(() => {
     if (!session.canAccess) return;
@@ -286,20 +285,16 @@ export function Studio() {
   const readOnly = projectRole === "viewer";
   const pending = pendingCanonCount(project.candidates);
   const revalidation = revalidationCanonCount(project.candidates);
-  const activeChapter = project.manuscripts.find((chapter) => chapter.id === requestedChapterId && !chapter.deletedAt)
-    || project.manuscripts.find((chapter) => !chapter.deletedAt)
-    || null;
   const focus = search.focus;
-  const showList = isDesktop === true && !focus;
   const showDock = !focus;
   const showDockSheet = showDock && Boolean(search.panel);
 
   const setPanel = (panel: DockPanel | null) => {
     setWorkMenu(false);
-    setChapterMenu(false);
     if (search.panel === "overview" && panel !== "overview" && overviewDirtyRef.current) {
       if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
     }
+    if (panel) lastPanelRef.current = panel;
     if (!panel && search.panel) {
       const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
       window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
@@ -348,9 +343,19 @@ export function Studio() {
         </button>
         <div className="studio-title">
           <strong>{project.title}</strong>
-          <button className="chapter-switcher" aria-expanded={chapterMenu} onClick={() => setChapterMenu((value) => !value)}>
-            {activeChapter?.title || "회차"} ▾
-          </button>
+          {writingChrome?.hasChapter ? (
+            <>
+              <span className="studio-title-sep" aria-hidden="true">›</span>
+              <input
+                className="chapter-title-input"
+                value={writingChrome.title}
+                onChange={(event) => writingChrome.setTitle(event.target.value)}
+                aria-label="회차 제목"
+                readOnly={writingChrome.readOnly}
+              />
+              <span className={`save-state save-indicator-v2 ${writingChrome.saveState}`}>{writingChrome.saveLabel}</span>
+            </>
+          ) : null}
         </div>
         <div className="studio-topbar-actions">
           {pending > 0 && (
@@ -362,31 +367,11 @@ export function Studio() {
             <span className="inbox-badge inbox-badge-warn">재확인 필요 {revalidation}</span>
           )}
           {!session.meta?.llm && <span className="chip local"><span className="dot" />{FE15.ruleBased}</span>}
-          <ThemeToggle theme={theme} onThemeChange={applyTheme} />
-          <button className={`btn btn-sm ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
+          <ThemeToggle theme={theme} onThemeChange={applyTheme} className="btn btn-sm theme-toggle studio-theme-toggle" />
+          <button className={`btn btn-sm studio-focus-toggle ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
           <button className="btn btn-sm" aria-expanded={workMenu} onClick={() => setWorkMenu((value) => !value)}>작품 메뉴</button>
         </div>
       </header>
-
-      {showDock && (
-        <DockTabs panel={search.panel} onPanel={setPanel} />
-      )}
-
-      {chapterMenu && (
-        <div className="studio-popover">
-          <ChapterList
-            project={project}
-            activeId={requestedChapterId || ""}
-            readOnly={readOnly}
-            onSelect={(id) => { go({ chapterId: id }, "push"); setChapterMenu(false); }}
-            onAdd={() => { void addChapter(); setChapterMenu(false); }}
-            flash={flash}
-            setProject={commitProject}
-            onOpenInbox={() => setInbox(true)}
-            onDeleted={(chapterId) => { go({ chapterId }, "push"); setChapterMenu(false); }}
-          />
-        </div>
-      )}
 
       {workMenu && (
         <div className="studio-popover work-menu" role="menu">
@@ -396,6 +381,7 @@ export function Studio() {
           <button onClick={() => { setActivityOpen(true); setWorkMenu(false); }}>{FE15.activity}</button>
           <button onClick={() => { setTrashOpen(true); setWorkMenu(false); }}>{FE15.trash}</button>
           <button onClick={() => applyTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "어두운 화면" : "밝은 화면"}</button>
+          <button onClick={() => { toggleFocus(); setWorkMenu(false); }}>{focus ? "집중 끄기" : "집중"}</button>
           <button onClick={goProjects}>다른 작품</button>
           <a href="/intro" className="work-menu-link">{FE15.productIntro}</a>
           {session.authMode === "beta-token" && <button onClick={() => { session.lock(); goProjects(); }}>접근 종료</button>}
@@ -404,8 +390,9 @@ export function Studio() {
       )}
 
       <div className="studio-main">
+        {showDock && <DockLauncher panel={search.panel} onPanel={(next) => setPanel(next)} />}
         {showDockSheet && search.panel && (
-          <div className="studio-dock-overlay">
+          <div className="studio-dock-overlay" data-sheet={search.panel === "chapters" ? "chapters" : undefined}>
             <button type="button" className="studio-dock-scrim" aria-label="곁창 닫기" onClick={() => setPanel(null)} />
             <Dock
               project={project}
@@ -426,23 +413,17 @@ export function Studio() {
                 setHighlightExcerpt(citation.text.slice(0, 80));
                 setHighlightHint({ start: citation.start, end: citation.end, chapterId: chapterId || undefined });
               }}
+              assistSession={assistSession}
+              activeChapterId={requestedChapterId}
+              onSelectChapter={(id) => go({ chapterId: id }, "push")}
+              onAddChapter={() => void addChapter()}
+              onChapterDeleted={(chapterId) => go({ chapterId }, "push")}
+              onOpenInbox={() => setInbox(true)}
+              closeOnChapterSelect={isDesktop === false}
             />
           </div>
         )}
-        <div className={`studio-body ${showList ? "has-list" : ""}`}>
-          {showList && (
-            <ChapterList
-              project={project}
-              activeId={requestedChapterId || ""}
-              readOnly={readOnly}
-              onSelect={(id) => go({ chapterId: id }, "push")}
-              onAdd={() => void addChapter()}
-              flash={flash}
-              setProject={commitProject}
-              onOpenInbox={() => setInbox(true)}
-              onDeleted={(chapterId) => go({ chapterId }, "push")}
-            />
-          )}
+        <div className="studio-body">
           <div className="manuscript-workspace manuscript-workspace-v2">
             <ManuscriptEditor
               project={project}
@@ -456,6 +437,7 @@ export function Studio() {
               readOnly={readOnly}
               onOpenInbox={() => setInbox(true)}
               onDraftChange={setDraft}
+              onWritingChrome={setWritingChrome}
               showTip={showTip && project.manuscripts.every((chapter) => !(typeof chapter.content === "string" ? chapter.content.trim() : chapter.characterCount))}
               onDismissTip={() => { setShowTip(false); window.localStorage.setItem(STUDIO_TIP_KEY, "1"); }}
               highlightExcerpt={highlightExcerpt}
@@ -466,6 +448,8 @@ export function Studio() {
                 setHighlightExcerpt(issue.excerpt?.slice(0, 80) || null);
                 setHighlightHint({ start: issue.start, end: issue.end, chapterId: requestedChapterId || undefined });
               }}
+              onAssistSession={setAssistSession}
+              onOpenAssistPanel={() => setPanel("assist")}
             />
           </div>
         </div>

@@ -1,4 +1,4 @@
-export const DOCK_PANELS = ["canon", "ask", "review", "overview"] as const;
+export const DOCK_PANELS = ["chapters", "canon", "ask", "review", "overview", "assist"] as const;
 export type DockPanel = (typeof DOCK_PANELS)[number];
 
 export type StudioSearch = {
@@ -8,8 +8,7 @@ export type StudioSearch = {
 };
 
 export function parseDockPanel(value: string | null | undefined): DockPanel | null {
-  if (value === "canon" || value === "ask" || value === "review" || value === "overview") return value;
-  return null;
+  return DOCK_PANELS.includes(value as DockPanel) ? (value as DockPanel) : null;
 }
 
 export function parseStudioSearch(input: { get: (key: string) => string | null }): StudioSearch {

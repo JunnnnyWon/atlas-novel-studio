@@ -32,8 +32,8 @@ export const FE15 = {
   ruleBased: "규칙 기반 분석",
   membersSoon: "멤버 및 권한",
   activity: "활동",
-  comment: "댓글",
   trash: "휴지통",
+  sidePanel: "곁창",
 } as const;
 
 export function candidateStatusLabel(status: CandidateStatus): string {

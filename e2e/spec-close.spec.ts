@@ -29,7 +29,6 @@ test.describe("spec close leftovers", () => {
   test("제안 수락 전에는 원고가 그대로다", async ({ page, request }) => {
     const created = await createProjectViaApi(request, "E2E픽스처 문장. 노트.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await expect(page.getByTestId("manuscript-notes")).toBeVisible();
     await expect(page.locator("#manuscript-editor")).toContainText("E2E픽스처 문장. 노트.");
   });
 });

@@ -176,6 +176,7 @@ export function ChapterList({
                     type="button"
                     className="chapter-item chapter-item-v2"
                     aria-current={chapter.id === activeId}
+                    title={chapter.title}
                     onClick={() => onSelect(chapter.id)}
                   >
                     <strong>{chapter.title}</strong>

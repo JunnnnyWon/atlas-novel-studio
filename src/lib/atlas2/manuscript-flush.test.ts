@@ -179,6 +179,8 @@ describe("P0a source guards", () => {
     expect(clientSource).toContain("contentRich");
     expect(clientSource).toContain("jsonFetchInit");
     expect(cssSource).toContain("selection-tools-float");
+    expect(workspaceSource).toContain("writing-compose");
+    expect(cssSource).toContain(".writing-compose");
     expect(cssSource).toContain("studio-dock-sheet");
     expect(cssSource).toContain("tiptap-manuscript");
   });

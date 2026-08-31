@@ -83,8 +83,8 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByRole("button", { name: "표시 설정" }).click();
-    await expect(page.getByRole("dialog", { name: "표시 설정" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "표시 설정" })).toBeVisible();
+    await expect(page.getByLabel("글꼴")).toBeVisible();
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-display-1440.png", screenshotOptions);
   });
@@ -94,8 +94,10 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.locator(".chapter-switcher").click();
-    await expect(page.locator(".studio-popover").getByTestId("chapter-list-body")).toBeVisible();
+    await page.getByTestId("studio-side-panel").click();
+    await page.getByRole("menuitem", { name: "회차" }).click();
+    await expect(page.getByRole("tab", { name: "회차" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("chapter-list-body")).toBeVisible();
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-chapter-menu-1440.png", screenshotOptions);
   });

@@ -28,11 +28,10 @@ import {
   MANUSCRIPT_LINE_HEIGHT_OPTIONS,
   MANUSCRIPT_SIZE_OPTIONS,
   parseManuscriptLineHeight,
-  type NoteMarkRange,
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
-import { fallbackNotice, ProviderTag } from "./studio-shared";
+import { fallbackNotice } from "./studio-shared";
 import { replaceAllPreservingMarks } from "@/lib/atlas2/manuscript-replace";
 import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
 import {
@@ -42,11 +41,10 @@ import {
   putLocalChapterSnapshot,
 } from "@/lib/atlas2/local-recovery";
 import { ConflictDialog, type ConflictSides } from "./ConflictDialog";
-import { ManuscriptNotes } from "./ManuscriptNotes";
 import { FE15 } from "@/lib/atlas2/studio-copy";
-import { inlineDiff, characterDelta } from "@/lib/atlas2/inline-diff";
 import { locateExcerpt } from "@/lib/atlas2/excerpt-locate";
 import type { ReviewIssue } from "@/lib/atlas2/types";
+import type { AssistSession } from "./AssistResultPanel";
 
 const ASSIST_EDIT: { key: ManuscriptAssistAction; label: string }[] = [
   { key: "polish-sentence", label: "문장 다듬기" },
@@ -61,12 +59,49 @@ const ASSIST_CHECK: { key: ManuscriptAssistAction; label: string }[] = [
 ];
 const ASSIST_ACTIONS = [...ASSIST_EDIT, ...ASSIST_CHECK];
 
+function AssistActionButtons({
+  selection,
+  assistBusy,
+  readOnly,
+  onAssist,
+}: {
+  selection: EditorSelection | null;
+  assistBusy: ManuscriptAssistAction | null;
+  readOnly: boolean;
+  onAssist: (action: ManuscriptAssistAction) => void;
+}) {
+  return (
+    <>
+      {!readOnly && ASSIST_ACTIONS.map((action) => (
+        <button
+          key={action.key}
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onAssist(action.key)}
+          disabled={!selection || !!assistBusy}
+        >
+          {assistBusy === action.key ? <span className="spinner" /> : action.label}
+        </button>
+      ))}
+    </>
+  );
+}
+
 const BLOCK_SEPARATOR = "\n";
 const PANE_WIDTH_KEY = "atlas-manuscript-pane-width";
 const DEFAULT_PANE_WIDTH = 760;
 const LINE_HEIGHT_CUSTOM = "__custom__";
 
 export type LiveDraft = { chapterId: string; title: string; content: string };
+
+export type WritingChrome = {
+  title: string;
+  setTitle: (title: string) => void;
+  saveLabel: string;
+  saveState: "saved" | "saving" | "error" | "offline" | "conflict";
+  readOnly: boolean;
+  hasChapter: boolean;
+};
 
 type EditorSelection = {
   start: number;
@@ -206,10 +241,10 @@ function ManuscriptToolbar({
   findOpen,
   onToggleFind,
   onManualSave,
-  displayOpen,
-  formatOpen,
-  onToggleDisplay,
-  onToggleFormat,
+  revisions,
+  revisionId,
+  onRevisionId,
+  onRestore,
 }: {
   editor: Editor | null;
   readOnly: boolean;
@@ -217,10 +252,10 @@ function ManuscriptToolbar({
   findOpen: boolean;
   onToggleFind: () => void;
   onManualSave: () => void;
-  displayOpen: boolean;
-  formatOpen: boolean;
-  onToggleDisplay: () => void;
-  onToggleFormat: () => void;
+  revisions: Array<{ id: string; version: number; reason: string; createdAt: number }>;
+  revisionId: string;
+  onRevisionId: (id: string) => void;
+  onRestore: () => void;
 }) {
   if (!editor) return null;
   const currentFont = editor.getAttributes("textStyle").fontFamily || MANUSCRIPT_FONT_OPTIONS[0].value;
@@ -229,86 +264,95 @@ function ManuscriptToolbar({
   return (
     <div className="manuscript-toolbar-host">
     <div className="manuscript-toolbar" role="toolbar" aria-label="원고 도구" data-testid="primary-toolbar">
-      <div className="manuscript-toolbar-group" aria-label="편집">
-        <button type="button" className="icon-command" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
-          <UndoIcon direction="undo" />
-        </button>
-        <button type="button" className="icon-command" disabled={readOnly || !editor.can().redo()} title="다시 실행" aria-label="다시 실행" onClick={() => editor.chain().focus().redo().run()}>
-          <UndoIcon direction="redo" />
-        </button>
-        <button type="button" className="icon-command" disabled={readOnly} aria-pressed={findOpen} onClick={onToggleFind}>찾기</button>
+      <div className="manuscript-toolbar-cluster" role="group" aria-label="편집">
+        <div className="manuscript-toolbar-group">
+          <button type="button" className="icon-command" disabled={readOnly || !editor.can().undo()} title="실행 취소" aria-label="실행 취소" onClick={() => editor.chain().focus().undo().run()}>
+            <UndoIcon direction="undo" />
+          </button>
+          <button type="button" className="icon-command" disabled={readOnly || !editor.can().redo()} title="다시 실행" aria-label="다시 실행" onClick={() => editor.chain().focus().redo().run()}>
+            <UndoIcon direction="redo" />
+          </button>
+          <button type="button" className="icon-command" disabled={readOnly} aria-pressed={findOpen} onClick={onToggleFind}>찾기</button>
+        </div>
+      </div>
+      <div className="manuscript-toolbar-cluster" role="group" aria-label="표시 설정">
+        <label className="manuscript-toolbar-field manuscript-toolbar-font">
+          <span className="sr-only">글꼴</span>
+          <select
+            value={currentFont}
+            disabled={readOnly}
+            onChange={(event) => editor.chain().focus().setFontFamily(event.target.value).run()}
+          >
+            {MANUSCRIPT_FONT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="manuscript-toolbar-field">
+          <span className="sr-only">글자 크기</span>
+          <select
+            value={currentSize}
+            disabled={readOnly}
+            onChange={(event) => editor.chain().focus().setFontSize(event.target.value).run()}
+          >
+            {MANUSCRIPT_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>{size.replace("px", "")}</option>
+            ))}
+          </select>
+        </label>
+        <LineHeightField editor={editor} readOnly={readOnly} />
+      </div>
+      <div className="manuscript-toolbar-cluster" role="group" aria-label="서식">
+        <div className="manuscript-toolbar-group" aria-label="강조">
+          <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>B</button>
+          <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>I</button>
+          <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>U</button>
+          <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>S</button>
+        </div>
+        <div className="manuscript-toolbar-group" aria-label="맞춤">
+          <button type="button" className="icon-command" disabled={readOnly} title="왼쪽 맞춤" aria-label="왼쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>
+            <AlignIcon align="left" />
+          </button>
+          <button type="button" className="icon-command" disabled={readOnly} title="가운데 맞춤" aria-label="가운데 맞춤" aria-pressed={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>
+            <AlignIcon align="center" />
+          </button>
+          <button type="button" className="icon-command" disabled={readOnly} title="오른쪽 맞춤" aria-label="오른쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>
+            <AlignIcon align="right" />
+          </button>
+        </div>
+        <div className="manuscript-toolbar-group" aria-label="들여쓰기">
+          <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
+            const indent = editor.getAttributes("paragraph").indent || "0px";
+            const next = `${Math.min(160, Number.parseInt(indent, 10) + 24 || 24)}px`;
+            editor.chain().focus().setParagraphIndent(next).run();
+          }}>→</button>
+          <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
+            const indent = editor.getAttributes("paragraph").indent || "0px";
+            const current = Number.parseInt(indent, 10) || 0;
+            if (current <= 0) editor.chain().focus().unsetParagraphIndent().run();
+            else editor.chain().focus().setParagraphIndent(`${Math.max(0, current - 24)}px`).run();
+          }}>←</button>
+          <button type="button" className="icon-command" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
+            <FirstLineIcon />
+          </button>
+        </div>
+      </div>
+      <div className="manuscript-toolbar-cluster manuscript-toolbar-checkpoint" role="group" aria-label="저장 지점">
+        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onManualSave} title="지금 저장 지점 남기기">지금 저장 지점 남기기</button>
+        <div className="revision-controls">
+          <select value={revisionId} onChange={(event) => onRevisionId(event.target.value)} aria-label="복원할 원고 버전">
+            <option value="">복원할 중요 버전</option>
+            {revisions.map((revision) => (
+              <option key={revision.id} value={revision.id}>
+                v{revision.version} · {revision.reason} · {new Date(revision.createdAt).toLocaleString("ko-KR")}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="btn btn-sm" onClick={onRestore} disabled={!revisionId}>복원</button>
+        </div>
       </div>
       <span className="manuscript-char-count">{charCount.toLocaleString()}자</span>
-      <button type="button" className="btn btn-sm" disabled={readOnly} onClick={onManualSave}>저장 지점</button>
-      <button type="button" className="btn btn-sm" aria-expanded={displayOpen} onClick={onToggleDisplay}>표시 설정</button>
-      <button type="button" className="btn btn-sm" aria-expanded={formatOpen} onClick={onToggleFormat}>서식</button>
     </div>
-      {displayOpen && (
-        <div className="toolbar-popover" role="dialog" aria-label="표시 설정">
-          <label className="manuscript-toolbar-field">
-            <span className="sr-only">글꼴</span>
-            <select
-              value={currentFont}
-              disabled={readOnly}
-              onChange={(event) => editor.chain().focus().setFontFamily(event.target.value).run()}
-            >
-              {MANUSCRIPT_FONT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="manuscript-toolbar-field">
-            <span className="sr-only">글자 크기</span>
-            <select
-              value={currentSize}
-              disabled={readOnly}
-              onChange={(event) => editor.chain().focus().setFontSize(event.target.value).run()}
-            >
-              {MANUSCRIPT_SIZE_OPTIONS.map((size) => (
-                <option key={size} value={size}>{size.replace("px", "")}</option>
-              ))}
-            </select>
-          </label>
-          <LineHeightField editor={editor} readOnly={readOnly} />
-        </div>
-      )}
-      {formatOpen && (
-        <div className="toolbar-popover" role="dialog" aria-label="서식">
-          <div className="manuscript-toolbar-group" aria-label="강조">
-            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>B</button>
-            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>I</button>
-            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>U</button>
-            <button type="button" className="icon-command" disabled={readOnly} aria-pressed={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>S</button>
-          </div>
-          <div className="manuscript-toolbar-group" aria-label="맞춤">
-            <button type="button" className="icon-command" disabled={readOnly} title="왼쪽 맞춤" aria-label="왼쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>
-              <AlignIcon align="left" />
-            </button>
-            <button type="button" className="icon-command" disabled={readOnly} title="가운데 맞춤" aria-label="가운데 맞춤" aria-pressed={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>
-              <AlignIcon align="center" />
-            </button>
-            <button type="button" className="icon-command" disabled={readOnly} title="오른쪽 맞춤" aria-label="오른쪽 맞춤" aria-pressed={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>
-              <AlignIcon align="right" />
-            </button>
-          </div>
-          <div className="manuscript-toolbar-group" aria-label="들여쓰기">
-            <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
-              const indent = editor.getAttributes("paragraph").indent || "0px";
-              const next = `${Math.min(160, Number.parseInt(indent, 10) + 24 || 24)}px`;
-              editor.chain().focus().setParagraphIndent(next).run();
-            }}>→</button>
-            <button type="button" className="icon-command" disabled={readOnly} onClick={() => {
-              const indent = editor.getAttributes("paragraph").indent || "0px";
-              const current = Number.parseInt(indent, 10) || 0;
-              if (current <= 0) editor.chain().focus().unsetParagraphIndent().run();
-              else editor.chain().focus().setParagraphIndent(`${Math.max(0, current - 24)}px`).run();
-            }}>←</button>
-            <button type="button" className="icon-command" disabled={readOnly} title="첫 줄 들여쓰기" aria-label="첫 줄 들여쓰기" onClick={() => editor.chain().focus().setFirstLineIndent("1.5em").run()}>
-              <FirstLineIcon />
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -405,6 +449,7 @@ export function ManuscriptEditor({
   readOnly,
   onOpenInbox,
   onDraftChange,
+  onWritingChrome,
   showTip,
   onDismissTip,
   highlightExcerpt,
@@ -412,6 +457,8 @@ export function ManuscriptEditor({
   issues = [],
   reviewId,
   onIssueJump,
+  onAssistSession,
+  onOpenAssistPanel,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -424,6 +471,7 @@ export function ManuscriptEditor({
   readOnly: boolean;
   onOpenInbox: () => void;
   onDraftChange: (draft: LiveDraft | null) => void;
+  onWritingChrome: (chrome: WritingChrome | null) => void;
   showTip: boolean;
   onDismissTip: () => void;
   highlightExcerpt?: string | null;
@@ -431,6 +479,8 @@ export function ManuscriptEditor({
   issues?: ReviewIssue[];
   reviewId?: string;
   onIssueJump?: (issue: ReviewIssue) => void;
+  onAssistSession?: (session: AssistSession | null) => void;
+  onOpenAssistPanel?: () => void;
 }) {
   const requested = chapterId
     ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
@@ -450,12 +500,7 @@ export function ManuscriptEditor({
   const [revisionId, setRevisionId] = useState("");
   const [composing, setComposing] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
-  const [displayOpen, setDisplayOpen] = useState(false);
-  const [formatOpen, setFormatOpen] = useState(false);
-  const [issueFilter, setIssueFilter] = useState<"all" | ReviewIssue["category"]>("all");
   const [issueResolution, setIssueResolution] = useState<Record<string, ReviewIssue["resolution"]>>({});
-  const [noteMarks, setNoteMarks] = useState<NoteMarkRange[]>([]);
-  const noteMarksRef = useRef<NoteMarkRange[]>([]);
   const [applyUndo, setApplyUndo] = useState<{
     from: number;
     to: number;
@@ -479,9 +524,7 @@ export function ManuscriptEditor({
   const editorRef = useRef<Editor | null>(null);
   const assistAnchorRef = useRef<EditorSelection | null>(null);
 
-  const extensions = useMemo(() => createManuscriptEditorExtensions({
-    getNoteMarks: () => noteMarksRef.current,
-  }), []);
+  const extensions = useMemo(() => createManuscriptEditorExtensions(), []);
 
   useEffect(() => {
     setPaneWidth(readPaneSize(PANE_WIDTH_KEY, DEFAULT_PANE_WIDTH));
@@ -523,12 +566,6 @@ export function ManuscriptEditor({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
-
-  useEffect(() => {
-    noteMarksRef.current = noteMarks;
-    if (!editor) return;
-    editor.view.dispatch(editor.state.tr.setMeta("noteMarks", noteMarks.map((note) => note.id).join(",")));
-  }, [editor, noteMarks]);
 
   useEffect(() => {
     if (!editor) return;
@@ -894,6 +931,7 @@ export function ManuscriptEditor({
         version: versionRef.current,
       });
       setAssist(response.result);
+      onOpenAssistPanel?.();
     } catch (error) {
       flash((error as Error).message, true);
       assistAnchorRef.current = null;
@@ -931,7 +969,6 @@ export function ManuscriptEditor({
       setSelection(null);
       setAssist(null);
       assistAnchorRef.current = null;
-      flash("선택한 대안을 반영하고 복원 지점을 남겼어요.");
     } catch (error) {
       editor.chain().focus().insertContentAt({ from: range.from, to: range.from + alternative.length }, assist.snapshot.selectedText).run();
       syncEditorSnapshot(editor);
@@ -1009,6 +1046,31 @@ export function ManuscriptEditor({
         && editorPlainText(editor).slice(assist.snapshot.selectionStart, assist.snapshot.selectionEnd) !== assist.snapshot.selectedText)
     ),
   );
+
+  const applyAssistRef = useRef(applyAlternative);
+  applyAssistRef.current = applyAlternative;
+  const requestAssistRef = useRef(requestAssist);
+  requestAssistRef.current = requestAssist;
+
+  useEffect(() => {
+    onAssistSession?.({
+      assist,
+      stale: assistStale,
+      busy: assistBusy,
+      selectionText: selection?.text || "",
+      onDismiss: () => {
+        setAssist(null);
+        assistAnchorRef.current = null;
+      },
+      onApply: (alternative) => void applyAssistRef.current(alternative),
+      onRetry: () => {
+        if (assist) void requestAssistRef.current(assist.action);
+      },
+    });
+  }, [assist, assistBusy, assistStale, onAssistSession, selection?.text]);
+
+  useEffect(() => () => onAssistSession?.(null), [onAssistSession]);
+
   const saveLabel = saveState === "saving"
     ? "저장 중"
     : saveState === "offline"
@@ -1018,6 +1080,23 @@ export function ManuscriptEditor({
         : saveState === "conflict"
           ? "충돌 해결 필요"
           : `저장됨${savedAt ? ` · ${new Date(savedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}` : ""}`;
+
+  useEffect(() => {
+    onWritingChrome({
+      title,
+      setTitle,
+      saveLabel,
+      saveState,
+      readOnly,
+      hasChapter: Boolean(active),
+    });
+  }, [active, onWritingChrome, readOnly, saveLabel, saveState, title]);
+
+  useEffect(() => () => onWritingChrome(null), [onWritingChrome]);
+
+  useEffect(() => {
+    if (showTip && content.trim()) onDismissTip();
+  }, [content, onDismissTip, showTip]);
 
   const resolveConflict = async (resolution: "keep-local" | "use-server" | "merged", merged?: string) => {
     if (!conflict) return;
@@ -1065,52 +1144,26 @@ export function ManuscriptEditor({
     focusPlainRange(editor, found.start, found.end);
   }, [editor, highlightExcerpt, highlightHint]);
 
+  useEffect(() => {
+    if (!assist) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setAssist(null);
+      assistAnchorRef.current = null;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [assist]);
+
   return (
     <section className="writing-surface" ref={writingSurfaceRef}>
-      {showTip && (
-        <div className="studio-empty-tip" role="status">
-          <p>원고를 쓴 뒤 <b>{FE15.analyzeChapter}</b>을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. 문장을 선택하면 <b>문장 다듬기</b>, <b>대사 다듬기</b>, <b>몰입감 높이기</b>도 직접 고를 수 있습니다.</p>
-          <button className="btn btn-sm" onClick={onDismissTip}>닫기</button>
-        </div>
-      )}
       {active ? (
         <>
-          <div className="writing-head">
-            <input className="chapter-title-input" value={title} onChange={(event) => setTitle(event.target.value)} aria-label="회차 제목" readOnly={readOnly} />
-            <div className="writing-meta">
-              <span className={`save-state save-indicator-v2 ${saveState}`}>{saveLabel}</span>
-            </div>
-          </div>
-          {issues.length > 0 && (
-            <div className="issue-filter-bar">
-              <div className="segmented-control" aria-label="점검 필터">
-                <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
-                {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
-                  <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
-                    {category === "continuity" ? "연속" : category === "knowledge" ? "지식" : category === "style" ? "문체" : category === "unsupported" ? "근거" : "관계"}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <div className="writing-compose">
           <div className="manuscript-pane-host">
-            {(issues.length > 0 || noteMarks.length > 0) && (
+            {(issues.length > 0) && (
               <aside className="manuscript-gutter" aria-label="점검 표시">
-                {noteMarks.map((note) => (
-                  <button
-                    key={note.id}
-                    type="button"
-                    className="gutter-mark"
-                    data-testid="note-gutter-anchor"
-                    onClick={() => {
-                      if (!editor) return;
-                      focusPlainRange(editor, note.start, note.end);
-                    }}
-                  >
-                    {note.kind === "suggestion" ? "제안" : "댓글"}
-                  </button>
-                ))}
-                {(issueFilter === "all" ? issues : issues.filter((issue) => issue.category === issueFilter))
+                {issues
                   .filter((issue) => {
                     const resolution = issueResolution[issue.id] || issue.resolution;
                     return resolution !== "ignored" && resolution !== "resolved" && resolution !== "reported";
@@ -1155,90 +1208,52 @@ export function ManuscriptEditor({
                 findOpen={findOpen}
                 onToggleFind={() => setFindOpen((value) => !value)}
                 onManualSave={() => void saveNow({ checkpoint: "manual" })}
-                displayOpen={displayOpen}
-                formatOpen={formatOpen}
-                onToggleDisplay={() => { setDisplayOpen((value) => !value); setFormatOpen(false); }}
-                onToggleFormat={() => { setFormatOpen((value) => !value); setDisplayOpen(false); }}
+                revisions={revisions}
+                revisionId={revisionId}
+                onRevisionId={setRevisionId}
+                onRestore={() => void restoreRevision()}
               />
               {findOpen && <FindReplaceBar editor={editor} readOnly={readOnly} onClose={() => setFindOpen(false)} />}
               <div className="manuscript-editor-scroll">
                 <EditorContent editor={editor} className="manuscript-editor manuscript-editor-v2 tiptap-manuscript" id="manuscript-editor" aria-label="원고 편집기" />
+                {showTip && !content.trim() && (
+                  <p className="manuscript-placeholder">
+                    원고를 쓴 뒤 {FE15.analyzeChapter}을 누르면 {PENDING_INBOX_LABEL}이 위에 쌓입니다. 문장을 선택하면 문장 다듬기, 대사 다듬기, 몰입감 높이기도 직접 고를 수 있습니다.
+                  </p>
+                )}
               </div>
               {!readOnly && (
                 <button type="button" className="manuscript-resize-handle manuscript-resize-e" aria-label="작성면 너비 조절" onPointerDown={startResize} />
               )}
             </div>
           </div>
-          {!readOnly && <div
-            ref={toolbarRef}
-            className={selectionToolbar.float ? "selection-tools selection-tools-float" : "selection-tools"}
-            style={selectionToolbar.float ? {
-              top: selectionToolbar.top,
-              left: selectionToolbar.left,
-              width: selectionToolbar.width,
-            } : undefined}
-          >
-            <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨 · 원하는 편집 방식을 고르세요` : "도움을 받을 문장을 선택하세요"}</span>
-            <div className="assist-groups">
-              <div className="btn-row" aria-label="편집">
-                {ASSIST_EDIT.map((action) => (
-                  <button key={action.key} className="btn btn-sm" onClick={() => void requestAssist(action.key)} disabled={!selection || !!assistBusy}>
-                    {assistBusy === action.key ? <span className="spinner" /> : action.label}
-                  </button>
-                ))}
-                <button type="button" className="btn btn-sm" data-testid="note-from-selection" disabled={!selection} onClick={() => document.getElementById("manuscript-note-body")?.focus()}>{FE15.comment}</button>
+          <div className="writing-assist-dock">
+          {selectionToolbar.float && (
+            <div
+              ref={toolbarRef}
+              className="selection-tools selection-tools-float"
+              style={{
+                top: selectionToolbar.top,
+                left: selectionToolbar.left,
+                width: selectionToolbar.width,
+              }}
+            >
+              <span>{selection ? `${selection.text.length.toLocaleString()}자 선택됨` : ""}</span>
+              <div className="assist-groups">
+                <div className="btn-row" aria-label="편집">
+                  <AssistActionButtons
+                    selection={selection}
+                    assistBusy={assistBusy}
+                    readOnly={readOnly}
+                    onAssist={(action) => void requestAssist(action)}
+                  />
+                </div>
               </div>
-              <div className="btn-row" aria-label="검사">
-                {ASSIST_CHECK.map((action) => (
-                  <button key={action.key} className="btn btn-sm" onClick={() => void requestAssist(action.key)} disabled={!selection || !!assistBusy}>
-                    {assistBusy === action.key ? <span className="spinner" /> : action.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>}
-          {readOnly && selection && (
-            <div className="selection-tools">
-              <span>{selection.text.length.toLocaleString()}자 선택됨</span>
-              <button type="button" className="btn btn-sm" data-testid="note-from-selection" onClick={() => document.getElementById("manuscript-note-body")?.focus()}>{FE15.comment}</button>
-            </div>
-          )}
-          {!readOnly && assist && (
-            <div className="assist-panel panel-v2">
-              <div className="panel-title panel-title-v2"><h2>{ASSIST_ACTIONS.find((action) => action.key === assist.action)?.label || "편집 의견"}</h2><ProviderTag fallback={assist.provider === "local"} /></div>
-              {assistStale && <p className="uncertain">이 제안은 이전 선택 영역 기준입니다</p>}
-              <p className={assist.available ? "cand-statement" : "uncertain"}>{assist.diagnosis}</p>
-              {assist.snapshot && (
-                <p className="assist-source"><span className="eyebrow">요청 원문</span>{assist.snapshot.selectedText}</p>
-              )}
-              {assist.canonEvidence.map((evidence) => <div className="cite" key={evidence.id}><span className="coord">설정</span><span className="txt">{evidence.statement}</span></div>)}
-              {assist.alternatives.map((alternative, index) => {
-                const original = assist.snapshot?.selectedText || selection?.text || "";
-                const delta = characterDelta(original, alternative);
-                return (
-                  <div className="alternative" key={`alt-${active?.id || "new"}-${index}`}>
-                    <div>
-                      <span className="eyebrow">대안 {index + 1} · {delta >= 0 ? `+${delta}` : delta}자</span>
-                      <p className="inline-diff">
-                        {inlineDiff(original, alternative).map((part, partIndex) => (
-                          part.type === "eq" ? <span key={partIndex}>{part.text}</span>
-                            : part.type === "del" ? <del key={partIndex}>{part.text}</del>
-                              : <ins key={partIndex}>{part.text}</ins>
-                        ))}
-                      </p>
-                    </div>
-                    <div className="btn-row">
-                      <button className="btn btn-approve" disabled={assistStale} onClick={() => void applyAlternative(alternative)}>적용</button>
-                      <button className="btn btn-sm" onClick={() => void navigator.clipboard.writeText(alternative)}>복사</button>
-                      <button className="btn btn-sm" disabled={!selection || !!assistBusy} onClick={() => void requestAssist(assist.action)}>다시 제안</button>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           )}
           {!readOnly && applyUndo && (
-            <div className="assist-undo">
+            <div className="toast assist-undo-toast">
+              <span>적용했습니다.</span>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -1256,50 +1271,27 @@ export function ManuscriptEditor({
               </button>
             </div>
           )}
-          {active && (
-            <ManuscriptNotes
-              projectId={project.id}
-              chapterId={active.id}
-              selection={selection ? { start: selection.start, end: selection.end, text: selection.text } : null}
-              canAccept={!readOnly}
-              flash={flash}
-              onNotesChange={(notes) => setNoteMarks(notes.map((note) => ({
-                id: note.id,
-                start: note.start,
-                end: note.end,
-                kind: note.kind,
-              })))}
-              onJumpToNote={(note) => {
-                if (!editor) return;
-                const found = locateExcerpt(editorPlainText(editor), note.selectedText, { start: note.start, end: note.end });
-                if (found) focusPlainRange(editor, found.start, found.end);
-              }}
-              onPrepareAccept={async (note) => {
-                if (!editor) return null;
-                const found = locateExcerpt(editorPlainText(editor), note.selectedText, { start: note.start, end: note.end });
-                if (!found) return null;
-                focusPlainRange(editor, found.start, found.end);
-                const range = selectionFromEditor(editor);
-                if (!range) return null;
-                editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, note.body).run();
-                syncEditorSnapshot(editor);
-                return { contentRich: editor.getJSON() as ManuscriptRichContent, content: editorPlainText(editor) };
-              }}
-              onAccepted={() => {
-                void client.getChapter(project.id, active.id).then((response) => loadChapter(response.chapter));
-              }}
-            />
-          )}
-          {!readOnly && <div className="writing-footer">
-            <div className="revision-controls">
-              <select value={revisionId} onChange={(event) => setRevisionId(event.target.value)} aria-label="복원할 원고 버전">
-                <option value="">복원할 중요 버전</option>
-                {revisions.map((revision) => <option key={revision.id} value={revision.id}>v{revision.version} · {revision.reason} · {new Date(revision.createdAt).toLocaleString("ko-KR")}</option>)}
-              </select>
-              <button className="btn btn-sm" onClick={() => void restoreRevision()} disabled={!revisionId}>복원</button>
-            </div>
-            <button className="btn btn-primary" onClick={() => void analyze()} disabled={!!busy || content.trim().length < 10}>{busy ? <span className="spinner" /> : lastAnalyzed ? FE15.reanalyzeChapter : FE15.analyzeChapter}</button>
-          </div>}
+          </div>
+          </div>
+          <div className="writing-status-band" data-testid="writing-status-band">
+            {selection && !selectionToolbar.float ? (
+              <div className="status-assist-actions" aria-label="선택 도구">
+                <AssistActionButtons
+                  selection={selection}
+                  assistBusy={assistBusy}
+                  readOnly={readOnly}
+                  onAssist={(action) => void requestAssist(action)}
+                />
+              </div>
+            ) : (
+              <>
+                <span className="status-meta">{content.length.toLocaleString()}자{saveState === "saved" && savedAt ? ` · ${new Date(savedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}` : ` · ${saveLabel}`}</span>
+              </>
+            )}
+            {!readOnly && (
+              <button className="btn btn-primary writing-analyze" onClick={() => void analyze()} disabled={!!busy || content.trim().length < 10}>{busy ? <span className="spinner" /> : lastAnalyzed ? FE15.reanalyzeChapter : FE15.analyzeChapter}</button>
+            )}
+          </div>
         </>
       ) : (
         <div className="empty-writing">{readOnly ? <span className="empty-note">아직 작성된 회차가 없습니다.</span> : <button className="btn btn-primary" onClick={onAddChapter}>첫 회차 만들기</button>}</div>
