@@ -12,4 +12,12 @@ describe("platform admin migration", () => {
     expect(sql).not.toContain("manuscript");
     expect(sql).not.toContain("prompt");
   });
+
+  it("grants content reads and a dedicated llm trace table", async () => {
+    const sql = await readFile(join(process.cwd(), "db", "migrations", "0020_atlas_admin_content.sql"), "utf8");
+    expect(sql).toContain("atlas_manuscript_chapters");
+    expect(sql).toContain("atlas_llm_traces");
+    expect(sql).toContain("admin.project_view");
+    expect(sql).toContain("GRANT SELECT ON atlas_llm_traces TO atlas_ops");
+  });
 });

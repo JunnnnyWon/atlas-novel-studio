@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AdminInspectPanel } from "./AdminInspectPanel";
 
 type Tab = "home" | "users" | "ai" | "activity" | "infra";
 
@@ -64,6 +65,8 @@ export function AdminConsole() {
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [userFilter, setUserFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const [inspectUserId, setInspectUserId] = useState<string | null>(null);
+  const [inspectProjectId, setInspectProjectId] = useState<string | null>(null);
 
   const fetchOverview = useCallback(async () => {
     try {
@@ -262,7 +265,7 @@ export function AdminConsole() {
                 <thead><tr><th>작품</th><th>7일 비용</th><th>실행</th></tr></thead>
                 <tbody>
                   {overview.topProjects.map((row) => (
-                    <tr key={row.projectId}>
+                    <tr key={row.projectId} className="admin-row" onClick={() => { setTab("users"); setInspectProjectId(row.projectId); setInspectUserId(null); }}>
                       <td className="admin-mono">{row.projectId}</td>
                       <td className="admin-mono">{money(row.totalCostUsd)}</td>
                       <td className="admin-mono">{row.runCount}</td>
@@ -276,6 +279,14 @@ export function AdminConsole() {
 
         {tab === "users" && (
           <>
+            {(inspectUserId || inspectProjectId) && (
+              <AdminInspectPanel
+                userId={inspectUserId}
+                projectId={inspectProjectId}
+                onOpenProject={(projectId) => { setInspectProjectId(projectId); }}
+                onClose={() => { setInspectUserId(null); setInspectProjectId(null); }}
+              />
+            )}
             <div className="admin-filters">
               <button type="button" onClick={() => setUserFilter("")}>전체</button>
               <button type="button" onClick={() => { setUserFilter("dormant"); void loadJson<UsersPayload>("/api/admin/users?filter=dormant").then((result) => result.ok && setUsers(result.data)); }}>30일 휴면</button>
@@ -288,7 +299,7 @@ export function AdminConsole() {
                 <thead><tr><th>이름</th><th>이메일</th><th>최근 로그인</th><th>작품</th><th>7일 비용</th></tr></thead>
                 <tbody>
                   {(users?.users ?? []).map((user) => (
-                    <tr key={user.id}>
+                    <tr key={user.id} className="admin-row" onClick={() => { setInspectUserId(user.id); setInspectProjectId(null); }}>
                       <td>{user.displayName || user.id.slice(0, 8)}</td>
                       <td className="admin-mono">{user.email || "—"}</td>
                       <td className="admin-mono">{formatTime(user.lastLoginAt)}</td>
@@ -305,7 +316,7 @@ export function AdminConsole() {
                 <thead><tr><th>제목</th><th>소유</th><th>멤버</th><th>비용</th><th>갱신</th></tr></thead>
                 <tbody>
                   {(projects?.projects ?? []).map((project) => (
-                    <tr key={project.id}>
+                    <tr key={project.id} className="admin-row" onClick={() => { setInspectProjectId(project.id); setInspectUserId(null); }}>
                       <td>{project.title}{project.archivedAt ? " (보관)" : ""}</td>
                       <td>{project.ownerName || "—"}</td>
                       <td className="admin-mono">{project.memberCount}</td>
@@ -366,7 +377,7 @@ export function AdminConsole() {
         {tab === "activity" && (
           <section className="admin-panel">
             <h2>통합 활동 로그</h2>
-            <p className="admin-muted">원고 본문과 프롬프트는 기록하지 않습니다.</p>
+            <p className="admin-muted">원문은 활동 로그에 남기지 않습니다. 작품 상세에서 원고와 프롬프트를 봅니다.</p>
             <table className="admin-table">
               <thead><tr><th>시각</th><th>소스</th><th>유형</th><th>행위자</th><th>작품</th></tr></thead>
               <tbody>

@@ -193,6 +193,24 @@
   text-align: center;
 }
 
+.admin-row { cursor: pointer; }
+.admin-row:hover { background: #efeae0; }
+.admin-inspect-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+.admin-inspect-head h2 { text-transform: none; letter-spacing: 0; font-size: 18px; }
+.admin-linkish { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; }
+.admin-manuscript, .admin-prompt {
+  white-space: pre-wrap;
+  max-height: 70vh;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--admin-line);
+  padding: 12px;
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.admin-prompt { font-family: "IBM Plex Mono", monospace; font-size: 12px; line-height: 1.55; }
+.admin-prompt pre { margin: 8px 0 0; white-space: pre-wrap; font: inherit; }
 .admin-filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .admin-filters button,
 .admin-filters select {
@@ -203,7 +221,10 @@
   cursor: pointer;
 }
 
-.admin-chain { margin: 0 0 12px; padding-left: 18px; font-size: 13px; }
+.admin-filters button[aria-current="page"] {
+  background: #1c1b18;
+  color: #f3f0e8;
+}
 .admin-check { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--admin-line); font-size: 13px; }
 
 @media (max-width: 1100px) {

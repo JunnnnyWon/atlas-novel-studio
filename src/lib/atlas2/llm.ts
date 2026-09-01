@@ -3,6 +3,7 @@
 
 import type { ChatProvider } from "./types";
 import { recordStudioLlmUsage } from "@/lib/atlas-studio-usage";
+import { recordLlmTrace } from "@/lib/atlas-llm-traces";
 import {
   buildChatCompletionBody,
   CHAT_MODELS,
@@ -198,6 +199,17 @@ export async function callLlm(
       completionTokens: result.usage?.completionTokens,
       outcome: index > 0 ? "fallback" : "success",
     });
+    await recordLlmTrace({
+      projectId: telemetry.projectId,
+      actorUserId: telemetry.actorId,
+      task: telemetry.task,
+      provider: result.provider,
+      model: result.model,
+      outcome: index > 0 ? "fallback" : "success",
+      usedFallback: index > 0,
+      messages,
+      completion: result.content,
+    });
     return result;
   }
   await recordStudioLlmUsage({
@@ -207,6 +219,17 @@ export async function callLlm(
     usedFallback: true,
     failedAttemptCount: specs.length,
     outcome: "error",
+  });
+  await recordLlmTrace({
+    projectId: telemetry.projectId,
+    actorUserId: telemetry.actorId,
+    task: telemetry.task,
+    provider: "local",
+    model: "atlas-local-deterministic",
+    outcome: "error",
+    usedFallback: true,
+    messages,
+    completion: reasons.join(" | ").slice(0, 500),
   });
   return { ok: false, reason: reasons.join(" | ").slice(0, 500) };
 }

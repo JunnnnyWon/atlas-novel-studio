@@ -12,6 +12,10 @@ import {
   type StudioChatTask,
 } from "./atlas2/models";
 import { listMemoryOpsEvents, type OpsEventType } from "./atlas-ops-events";
+import { listMemoryLlmTraces, type LlmTraceRecord } from "./atlas-llm-traces";
+import { isAdminPromptTask, reconstructStudioPrompt, type AdminPromptTask } from "./atlas-admin-prompts";
+import { normalizeProject } from "./atlas2/store";
+import type { Project, Source, SourceSpan, CanonCandidate, ManuscriptChapter } from "./atlas2/types";
 import { evaluateAtlasReadiness } from "./atlas-readiness";
 import { resolveAtlasUsageLedger } from "./atlas-usage-ledger";
 import { maskEmail } from "./atlas-admin-privacy";
@@ -643,4 +647,355 @@ export async function readAdminActivity(input: {
   };
 }
 
-export type { OpsEventType };
+export async function readAdminUserDetail(userId: string) {
+  const user = await adminQuerySafe(
+    `SELECT u.id::text AS id, u.email, u.display_name AS "displayName", u.oidc_provider AS provider,
+            u.created_at AS "createdAt", u.last_login_at AS "lastLoginAt"
+     FROM atlas_users u
+     WHERE u.id::text = $1 OR u.provider_subject = $1
+     LIMIT 1`,
+    [userId],
+  );
+  const row = user.rows[0];
+  if (!row) return null;
+  const memberships = await adminQuerySafe(
+    `SELECT p.id, p.title, p.updated_at AS "updatedAt", p.archived_at AS "archivedAt", m.role
+     FROM atlas2_project_memberships m
+     JOIN atlas_projects p ON p.id = m.project_id
+     WHERE m.user_id::text = $1
+     ORDER BY p.updated_at DESC`,
+    [String(row.id)],
+  );
+  return {
+    user: {
+      id: String(row.id),
+      email: str(row.email),
+      displayName: str(row.displayName),
+      provider: str(row.provider),
+      createdAt: iso(row.createdAt),
+      lastLoginAt: iso(row.lastLoginAt),
+    },
+    projects: memberships.rows.map((item) => ({
+      id: String(item.id),
+      title: String(item.title ?? ""),
+      role: String(item.role ?? ""),
+      updatedAt: iso(item.updatedAt),
+      archivedAt: iso(item.archivedAt),
+    })),
+    policy: { emailsMasked: false, manuscriptTextStored: false, secretValuesStored: false },
+  };
+}
+
+function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  return [];
+}
+
+function assembleAdminProject(
+  state: Record<string, unknown>,
+  id: string,
+  chapters: Array<Record<string, unknown>>,
+  sources: Array<Record<string, unknown>>,
+  spans: Array<Record<string, unknown>>,
+  candidates: Array<Record<string, unknown>>,
+): Project {
+  const spansBySource = new Map<string, SourceSpan[]>();
+  for (const span of spans) {
+    const sourceId = String(span.sourceId ?? span.source_id ?? "");
+    const item: SourceSpan = {
+      id: String(span.id),
+      sourceId,
+      index: num(span.index),
+      start: num(span.start),
+      end: num(span.end),
+      text: String(span.text ?? ""),
+      hash: String(span.hash ?? ""),
+    };
+    spansBySource.set(sourceId, (spansBySource.get(sourceId) ?? []).concat(item));
+  }
+  const manuscripts: ManuscriptChapter[] = chapters.map((row) => ({
+    id: String(row.id),
+    title: String(row.title ?? ""),
+    order: num(row.order),
+    content: String(row.content ?? ""),
+    version: num(row.version) || 1,
+    createdAt: num(row.createdAt) || Date.now(),
+    updatedAt: num(row.updatedAt) || Date.now(),
+    deletedAt: row.deletedAt == null ? undefined : num(row.deletedAt),
+    characterCount: num(row.characterCount),
+    summary: row.summaryText ? {
+      text: String(row.summaryText),
+      sourceVersions: [{ chapterId: String(row.id), version: num(row.summarySourceVersion || row.version) }],
+      updatedAt: num(row.updatedAt) || Date.now(),
+    } : undefined,
+  }));
+  const mappedSources: Source[] = sources.map((row) => ({
+    id: String(row.id),
+    label: String(row.label ?? ""),
+    kind: (String(row.kind ?? "paste") as Source["kind"]),
+    text: String(row.text ?? ""),
+    createdAt: num(row.createdAt) || Date.now(),
+    spans: spansBySource.get(String(row.id)) ?? [],
+  }));
+  const mappedCandidates: CanonCandidate[] = candidates.map((row) => ({
+    id: String(row.id),
+    kind: (String(row.kind ?? "setting") as CanonCandidate["kind"]),
+    title: String(row.title ?? ""),
+    statement: String(row.statement ?? ""),
+    detail: str(row.detail) ?? undefined,
+    tags: asStringArray(row.tags),
+    confidence: num(row.confidence),
+    confidenceSource: "local",
+    evidence: asStringArray(row.evidence),
+    status: (String(row.status ?? "pending") as CanonCandidate["status"]),
+    origin: "local",
+    createdAt: num(row.createdAt) || Date.now(),
+    updatedAt: num(row.updatedAt) || Date.now(),
+  }));
+  return normalizeProject({
+    id,
+    title: String(state.title ?? ""),
+    topic: String(state.topic ?? ""),
+    genre: String(state.genre ?? ""),
+    logline: String(state.logline ?? ""),
+    premise: String(state.premise ?? ""),
+    toneTags: asStringArray(state.toneTags),
+    styleGuide: asStringArray(state.styleGuide),
+    characters: Array.isArray(state.characters) ? state.characters as Project["characters"] : [],
+    episodeSeeds: Array.isArray(state.episodeSeeds) ? state.episodeSeeds as Project["episodeSeeds"] : [],
+    sources: mappedSources,
+    candidates: mappedCandidates,
+    reviews: [],
+    answers: [],
+    projectSummary: state.projectSummary && typeof state.projectSummary === "object"
+      ? state.projectSummary as Project["projectSummary"]
+      : undefined,
+    creationMode: state.creationMode === "manuscript" ? "manuscript" : "idea",
+    manuscripts,
+    manuscriptRevisions: [],
+    createdAt: num(state.createdAt) || Date.now(),
+    updatedAt: num(state.updatedAt) || Date.now(),
+    genesisProvider: "local",
+    genesisFallback: false,
+  });
+}
+
+async function loadAdminProjectBundle(projectId: string) {
+  const project = await adminQuery(
+    `SELECT p.id, p.title, p.created_at AS "createdAt", p.updated_at AS "updatedAt", p.archived_at AS "archivedAt",
+            p.created_by, p.project_state AS "projectState",
+            u.email AS owner_email, u.display_name AS owner_name, u.id::text AS owner_id
+     FROM atlas_projects p
+     LEFT JOIN atlas_users u ON u.id = p.created_by
+     WHERE p.id = $1
+     LIMIT 1`,
+    [projectId],
+  );
+  const row = project.rows[0];
+  if (!row) return null;
+  const [chapters, sources, spans, candidates, notes, members] = await Promise.all([
+    adminQuery(
+      `SELECT id, title, chapter_order AS "order", content, version,
+              (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+              (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt",
+              (extract(epoch FROM deleted_at) * 1000)::bigint AS "deletedAt",
+              length(content) AS "characterCount",
+              summary_text AS "summaryText",
+              summary_source_version AS "summarySourceVersion"
+       FROM atlas_manuscript_chapters WHERE project_id = $1 ORDER BY chapter_order`,
+      [projectId],
+    ),
+    adminQuery(
+      `SELECT id, label, kind, text,
+              (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt"
+       FROM atlas2_sources WHERE project_id = $1 ORDER BY created_at`,
+      [projectId],
+    ),
+    adminQuery(
+      `SELECT id, source_id AS "sourceId", span_index AS index, start_offset AS start,
+              end_offset AS "end", text, hash
+       FROM atlas2_source_spans WHERE project_id = $1 ORDER BY source_id, span_index`,
+      [projectId],
+    ),
+    adminQuery(
+      `SELECT id, kind, title, statement, detail, tags, confidence, evidence, status,
+              (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt",
+              (extract(epoch FROM updated_at) * 1000)::bigint AS "updatedAt"
+       FROM atlas2_canon_candidates WHERE project_id = $1 ORDER BY created_at`,
+      [projectId],
+    ),
+    adminQuery(
+      `SELECT id, chapter_id AS "chapterId", kind, body, selected_text AS "selectedText", status,
+              (extract(epoch FROM created_at) * 1000)::bigint AS "createdAt"
+       FROM atlas2_manuscript_notes WHERE project_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [projectId],
+    ),
+    adminQuery(
+      `SELECT u.id::text AS id, u.email, u.display_name AS "displayName", m.role
+       FROM atlas2_project_memberships m
+       JOIN atlas_users u ON u.id = m.user_id
+       WHERE m.project_id = $1`,
+      [projectId],
+    ),
+  ]);
+  const state = (row.projectState && typeof row.projectState === "object"
+    ? row.projectState
+    : {}) as Record<string, unknown>;
+  const assembled = assembleAdminProject(state, projectId, chapters.rows, sources.rows, spans.rows, candidates.rows);
+  return {
+    meta: {
+      id: String(row.id),
+      title: String(row.title ?? assembled.title),
+      createdAt: iso(row.createdAt),
+      updatedAt: iso(row.updatedAt),
+      archivedAt: iso(row.archivedAt),
+      ownerId: str(row.owner_id),
+      ownerEmail: str(row.owner_email),
+      ownerName: str(row.owner_name),
+      topic: assembled.topic,
+      genre: assembled.genre,
+      logline: assembled.logline,
+      premise: assembled.premise,
+    },
+    members: members.rows.map((item) => ({
+      id: String(item.id),
+      email: str(item.email),
+      displayName: str(item.displayName),
+      role: String(item.role ?? ""),
+    })),
+    chapters: chapters.rows.map((item) => ({
+      id: String(item.id),
+      title: String(item.title ?? ""),
+      order: num(item.order),
+      content: String(item.content ?? ""),
+      characterCount: num(item.characterCount),
+      version: num(item.version),
+      updatedAt: iso(new Date(num(item.updatedAt))),
+      deletedAt: item.deletedAt == null ? null : iso(new Date(num(item.deletedAt))),
+    })),
+    sources: sources.rows.map((item) => ({
+      id: String(item.id),
+      label: String(item.label ?? ""),
+      kind: String(item.kind ?? ""),
+      text: String(item.text ?? ""),
+      createdAt: iso(new Date(num(item.createdAt))),
+    })),
+    candidates: candidates.rows.map((item) => ({
+      id: String(item.id),
+      kind: String(item.kind ?? ""),
+      title: String(item.title ?? ""),
+      statement: String(item.statement ?? ""),
+      detail: str(item.detail),
+      status: String(item.status ?? ""),
+    })),
+    notes: notes.rows.map((item) => ({
+      id: String(item.id),
+      chapterId: str(item.chapterId),
+      kind: String(item.kind ?? ""),
+      body: String(item.body ?? ""),
+      selectedText: String(item.selectedText ?? ""),
+      status: String(item.status ?? ""),
+      createdAt: iso(item.createdAt),
+    })),
+    assembled,
+  };
+}
+
+export async function readAdminProjectDetail(projectId: string) {
+  const bundle = await loadAdminProjectBundle(projectId);
+  if (!bundle) return null;
+  return {
+    project: bundle.meta,
+    members: bundle.members,
+    chapters: bundle.chapters,
+    sources: bundle.sources,
+    candidates: bundle.candidates,
+    notes: bundle.notes,
+    policy: {
+      manuscriptTextStored: true,
+      promptTextStored: true,
+      emailsMasked: false,
+      secretValuesStored: false,
+      readOnly: true,
+    },
+  };
+}
+
+export async function readAdminProjectPrompt(input: {
+  projectId: string;
+  task: string;
+  question?: string;
+  chapterId?: string;
+}) {
+  if (!isAdminPromptTask(input.task)) {
+    return { error: "unknown-task" as const };
+  }
+  const bundle = await loadAdminProjectBundle(input.projectId);
+  if (!bundle) return null;
+  const prompt = reconstructStudioPrompt({
+    project: bundle.assembled,
+    task: input.task as AdminPromptTask,
+    question: input.question,
+    chapterId: input.chapterId,
+  });
+  return {
+    ...prompt,
+    projectId: input.projectId,
+    policy: {
+      manuscriptTextStored: true,
+      promptTextStored: true,
+      reconstructed: true,
+      secretValuesStored: false,
+    },
+  };
+}
+
+export async function readAdminLlmTraces(input: {
+  projectId?: string;
+  userId?: string;
+  limit?: number;
+} = {}) {
+  const limit = Math.min(Math.max(input.limit ?? 30, 1), 80);
+  const result = await adminQuerySafe(
+    `SELECT id, at, project_id, actor_user_id, task, provider, model, outcome, used_fallback,
+            messages, completion, truncated
+     FROM atlas_llm_traces
+     WHERE ($1::text IS NULL OR project_id = $1)
+       AND ($2::text IS NULL OR actor_user_id = $2)
+     ORDER BY at DESC
+     LIMIT $3`,
+    [input.projectId ?? null, input.userId ?? null, limit],
+  );
+  let traces: LlmTraceRecord[] = result.rows.map((row) => ({
+    id: String(row.id),
+    at: iso(row.at) ?? new Date().toISOString(),
+    projectId: str(row.project_id),
+    actorUserId: str(row.actor_user_id),
+    task: str(row.task),
+    provider: str(row.provider),
+    model: str(row.model),
+    outcome: (String(row.outcome) as LlmTraceRecord["outcome"]),
+    usedFallback: Boolean(row.used_fallback),
+    messages: Array.isArray(row.messages) ? row.messages as LlmTraceRecord["messages"] : [],
+    completion: str(row.completion),
+    truncated: Boolean(row.truncated),
+  }));
+  if (!hasPostgres() && traces.length === 0) {
+    traces = listMemoryLlmTraces().filter((trace) => {
+      if (input.projectId && trace.projectId !== input.projectId) return false;
+      if (input.userId && trace.actorUserId !== input.userId) return false;
+      return true;
+    }).slice(0, limit);
+  }
+  return {
+    traces,
+    policy: {
+      manuscriptTextStored: true,
+      promptTextStored: true,
+      secretValuesStored: false,
+      historicalBeforeDeploy: traces.length === 0,
+    },
+  };
+}
+
+export type { OpsEventType, AdminPromptTask };

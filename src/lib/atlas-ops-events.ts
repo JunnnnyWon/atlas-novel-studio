@@ -7,6 +7,8 @@ const OPS_EVENT_TYPES = [
   "agent.run",
   "cost_cap.warning",
   "admin.breakglass",
+  "admin.project_view",
+  "admin.llm_view",
 ] as const;
 
 export type OpsEventType = (typeof OPS_EVENT_TYPES)[number];
