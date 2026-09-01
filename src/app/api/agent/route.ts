@@ -19,6 +19,7 @@ import { resolveContextRetriever } from "@/lib/atlas-retrieval";
 import { resolveWorkspaceStorage, workspaceStorageScope } from "@/lib/atlas-storage";
 import { tenantWorkspaceFromRequest } from "@/lib/atlas-tenant";
 import { appendAtlasUsageEvent, readAtlasUsageSummary } from "@/lib/atlas-usage-ledger";
+import { recordOpsEvent } from "@/lib/atlas-ops-events";
 
 const allowedTasks = new Set<AtlasAgentTask>([
   "context_qa",
@@ -184,6 +185,22 @@ export async function POST(request: Request) {
       latencyMs: result.modelRun.telemetry?.latencyMs,
       failedAttemptCount: result.modelRun.telemetry?.attempts.filter((attempt) => attempt.status === "failure").length ?? 0
     }
+  });
+  await recordOpsEvent({
+    type: "agent.run",
+    tenantId: scope.tenantId,
+    projectId: scope.workspaceId,
+    meta: {
+      task,
+      provider: result.modelRun.provider,
+      model: result.modelRun.model.slice(0, 80),
+      usedFallback: result.modelRun.usedFallback,
+      localFallback: result.modelRun.provider === "local",
+      estimatedCostUsd: result.modelRun.telemetry?.estimatedCostUsd ?? 0,
+      latencyMs: result.modelRun.telemetry?.latencyMs,
+      failedAttemptCount: result.modelRun.telemetry?.attempts.filter((attempt) => attempt.status === "failure").length ?? 0,
+      outcome: result.modelRun.usedFallback ? "fallback" : "success",
+    },
   });
   recordAtlasModelCost(costKey, result.modelRun.telemetry?.estimatedCostUsd ?? 0, costCapConfig);
 

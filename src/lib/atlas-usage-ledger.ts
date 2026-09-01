@@ -15,6 +15,7 @@ export type AtlasUsageEvent = {
   estimatedCostUsd: number;
   latencyMs?: number;
   failedAttemptCount: number;
+  userId?: string;
 };
 
 export type StoredAtlasUsageEvent = AtlasUsageScope & Required<Pick<AtlasUsageEvent, "at">> & Omit<AtlasUsageEvent, "at">;
@@ -135,7 +136,8 @@ function storedEvent(scope: AtlasUsageScope, event: AtlasUsageEvent): StoredAtla
     usedFallback: event.usedFallback,
     estimatedCostUsd: normalizeCost(event.estimatedCostUsd),
     latencyMs: event.latencyMs,
-    failedAttemptCount: normalizeNonNegativeInteger(event.failedAttemptCount)
+    failedAttemptCount: normalizeNonNegativeInteger(event.failedAttemptCount),
+    userId: event.userId
   };
 }
 
@@ -359,9 +361,9 @@ export function createPostgresAtlasUsageLedger(options: {
       await query(
         `INSERT INTO atlas_usage_events (
            tenant_id, workspace_id, at, task, provider, model, used_fallback,
-           estimated_cost_usd, latency_ms, failed_attempt_count
+           estimated_cost_usd, latency_ms, failed_attempt_count, user_id
          )
-         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10)`,
+         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           event.tenantId,
           event.workspaceId,
@@ -372,7 +374,8 @@ export function createPostgresAtlasUsageLedger(options: {
           event.usedFallback,
           event.estimatedCostUsd,
           event.latencyMs,
-          event.failedAttemptCount
+          event.failedAttemptCount,
+          event.userId ?? null
         ]
       );
       return event;

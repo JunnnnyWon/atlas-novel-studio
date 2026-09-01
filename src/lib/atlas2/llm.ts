@@ -2,6 +2,7 @@
 // Keys come from process.env or repo `env` / `../env` / `.env.local`.
 
 import type { ChatProvider } from "./types";
+import { recordStudioLlmUsage } from "@/lib/atlas-studio-usage";
 import {
   buildChatCompletionBody,
   CHAT_MODELS,
@@ -52,6 +53,8 @@ export type LlmOptions = ChatCompletionBodyOptions & {
   model?: string;
   timeoutMs?: number;
   requireKeys?: string[];
+  projectId?: string;
+  actorId?: string;
 };
 
 function resolveCalls(options: LlmOptions): ChatCallSpec[] {
@@ -154,6 +157,11 @@ export async function callLlm(
   if (specs.length === 0) return { ok: false, reason: "no-api-key" };
   const reasons: string[] = [];
   const wantsJson = Boolean(options.json);
+  const telemetry = {
+    task: options.task ?? "assist",
+    projectId: options.projectId,
+    actorId: options.actorId,
+  };
   for (let index = 0; index < specs.length; index += 1) {
     const spec = specs[index];
     const timeoutMs = index === 0
@@ -179,8 +187,27 @@ export async function callLlm(
         continue;
       }
     }
+    await recordStudioLlmUsage({
+      ...telemetry,
+      provider: result.provider,
+      model: result.model,
+      usedFallback: index > 0,
+      failedAttemptCount: index,
+      latencyMs: result.latencyMs,
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
+      outcome: index > 0 ? "fallback" : "success",
+    });
     return result;
   }
+  await recordStudioLlmUsage({
+    ...telemetry,
+    provider: "local",
+    model: "atlas-local-deterministic",
+    usedFallback: true,
+    failedAttemptCount: specs.length,
+    outcome: "error",
+  });
   return { ok: false, reason: reasons.join(" | ").slice(0, 500) };
 }
 

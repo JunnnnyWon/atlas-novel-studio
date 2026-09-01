@@ -2,6 +2,7 @@ import { backfillProjectLifecycle } from "./source-lifecycle";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AtlasProjectRole } from "@/lib/atlas-auth";
+import { recordOpsEvent } from "@/lib/atlas-ops-events";
 import { isArchiveRestorable } from "./archive";
 import { normalizeChapterWorkflow } from "./chapter-workflow";
 import { buildProjectSummary } from "./project-summary";
@@ -111,7 +112,7 @@ export async function ensureAtlas2User(externalUserId: string, profile?: {
   if (!hasPostgres()) return externalUserId;
   const database = await db();
   const provider = profile?.provider || "atlas";
-  const result = await database.query<{ id: string }>(
+  const result = await database.query<{ id: string; inserted: boolean }>(
     `INSERT INTO atlas_users (
        oidc_provider, provider_subject, email, email_verified, display_name, avatar_url, last_login_at
      ) VALUES ($1, $2, $3, $4, $5, $6, NOW())
@@ -121,10 +122,14 @@ export async function ensureAtlas2User(externalUserId: string, profile?: {
        display_name = COALESCE(EXCLUDED.display_name, atlas_users.display_name),
        avatar_url = COALESCE(EXCLUDED.avatar_url, atlas_users.avatar_url),
        last_login_at = NOW()
-     RETURNING id`,
+     RETURNING id, (xmax = 0) AS inserted`,
     [provider, externalUserId, profile?.email || null, profile?.emailVerified || false, profile?.displayName || null, profile?.avatarUrl || null],
   );
-  return result.rows[0].id;
+  const row = result.rows[0];
+  if (row?.inserted) {
+    void recordOpsEvent({ type: "auth.signup", actorUserId: externalUserId });
+  }
+  return row?.id ?? externalUserId;
 }
 
 export async function acceptPendingAtlas2Invitations(externalUserId: string, email?: string) {
@@ -252,6 +257,7 @@ export async function archiveProject(projectId: string) {
     if (!project || project.archivedAt) return false;
     await ensureDir();
     await writeFile(projectPath(projectId), JSON.stringify({ ...project, archivedAt: Date.now(), updatedAt: Date.now() }, null, 2), "utf8");
+    void recordOpsEvent({ type: "project.archived", projectId, tenantId: "atlas2" });
     return true;
   }
   const result = await (await db()).query(
@@ -261,6 +267,9 @@ export async function archiveProject(projectId: string) {
      WHERE id = $1 AND archived_at IS NULL`,
     [projectId],
   );
+  if (result.rowCount) {
+    void recordOpsEvent({ type: "project.archived", projectId, tenantId: "atlas2" });
+  }
   return Boolean(result.rowCount);
 }
 
@@ -544,6 +553,12 @@ export async function saveProject(project: Project, externalUserId?: string): Pr
          VALUES ($1, $2, 'owner', $2)`,
         [next.id, userId],
       );
+      void recordOpsEvent({
+        type: "project.created",
+        actorUserId: externalUserId,
+        projectId: next.id,
+        tenantId: "atlas2",
+      });
     } else {
       const updated = await client.query(
         `UPDATE atlas_projects SET title = $2, creation_mode = $3, project_state = $4::jsonb,

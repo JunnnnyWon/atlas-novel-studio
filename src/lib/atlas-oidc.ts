@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { signAtlasSessionToken, type AtlasProjectRole, type AtlasSessionTokenPayload } from "./atlas-auth";
 import { resolveMembershipStore, type MembershipStore, type ProjectMembership } from "./atlas-memberships";
 import { acceptPendingAtlas2Invitations, ensureAtlas2User } from "./atlas2/store";
+import { recordOpsEvent } from "./atlas-ops-events";
 
 export type OidcEnv = Record<string, string | undefined>;
 
@@ -355,6 +356,7 @@ export async function completeOidcCallback(input: OidcCallbackInput): Promise<Oi
     avatarUrl: typeof userInfo.picture === "string" ? userInfo.picture : undefined,
   });
   await acceptPendingAtlas2Invitations(userId, email || undefined);
+  await recordOpsEvent({ type: "auth.login", actorUserId: userId, tenantId: config.tenantId });
 
   const store = input.membershipStore ?? resolveMembershipStore({ env: input.env });
   const storedMemberships = await store.findMembershipsForIdentity({

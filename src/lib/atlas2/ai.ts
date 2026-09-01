@@ -148,6 +148,7 @@ export async function runManuscriptOverview(project: Project): Promise<OverviewS
     maxTokens: 2600,
     timeoutMs: 90_000,
     requireKeys: ["logline", "premise"],
+    projectId: project.id,
   });
   if (!response.ok) return { ok: false, reason: "AI 개요 제안 요청에 실패했습니다." };
   const parsed = extractJson<Record<string, unknown>>(response.content);
@@ -322,7 +323,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
   const windowResults = await mapConcurrent(windows, EXTRACT_CONCURRENCY, async (win) => {
     const response = await callLlm(
       extractMessages(source.label, win.map((s) => ({ id: s.id, text: s.text }))),
-      { task: "extract", json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS, requireKeys: ["candidates"] }
+      { task: "extract", json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS, requireKeys: ["candidates"], projectId: project.id }
     );
     if (!response.ok) return { rows: null, reason: response.reason, provider: undefined as ChatProvider | undefined, model: undefined as string | undefined };
     const parsed = extractJson<{ candidates?: unknown[] }>(response.content);
@@ -463,6 +464,7 @@ export async function runContext(project: Project, question: string): Promise<Co
     maxTokens: 1400,
     timeoutMs: 90_000,
     requireKeys: ["answer"],
+    projectId: project.id,
   });
   if (!res.ok) return fallback();
   const parsed = extractJson<{ answer?: string; citations?: unknown[]; uncertainty?: string }>(res.content);
@@ -530,6 +532,7 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     maxTokens: 3200,
     timeoutMs: 90_000,
     requireKeys: ["issues"],
+    projectId: project.id,
   });
   if (!res.ok) return fallback();
   const parsed = extractJson<{ summary?: string; issues?: unknown[] }>(res.content);
@@ -611,6 +614,7 @@ export async function runManuscriptAssist(input: {
     maxTokens: 2200,
     timeoutMs: 60_000,
     requireKeys: ["diagnosis"],
+    projectId: input.project.id,
   });
   if (!response.ok) return unavailable("AI 편집 요청에 실패했습니다. 원문은 변경되지 않았습니다.");
   const parsed = extractJson<{ diagnosis?: string; alternatives?: unknown[]; canonEvidence?: unknown[] }>(response.content);
