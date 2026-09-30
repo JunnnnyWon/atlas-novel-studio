@@ -6,7 +6,7 @@ const appDir = join(dirname(fileURLToPath(import.meta.url)), "../../../app");
 
 /** All global stylesheets in load order, joined — source-contract tests grep this. */
 export function readAppStyles(): string {
-  const files = ["globals.css", "legacy.css"].map((name) => join(appDir, name)).filter(existsSync);
+  const files = ["globals.css"].map((name) => join(appDir, name)).filter(existsSync);
   const stylesDir = join(appDir, "styles");
   if (existsSync(stylesDir)) {
     for (const name of readdirSync(stylesDir).sort()) {

@@ -346,3 +346,14 @@ describe("manuscript notes chrome", () => {
     expect(cssSource).toMatch(/\.tiptap-manuscript \.ProseMirror \{[\s\S]*?padding-block: var\(--space-10\) 30vh;/);
   });
 });
+
+describe("writer-facing text", () => {
+  it("never shows the internal term canon", async () => {
+    const { writerText } = await import("./studio-copy");
+    expect(writerText("초안이 canon과 충돌: 김민아는 범인을 모르는데")).toBe("초안이 설정과 충돌: 김민아는 범인을 모르는데");
+    expect(writerText("승인된 canon에는 근거가 없습니다")).toBe("확인한 설정에는 근거가 없습니다");
+    expect(writerText("새 설정이라면 canon으로 등록하세요.")).toBe("새 설정이라면 설정집에 등록하세요.");
+    expect(writerText("Canon check")).toBe("설정 check");
+    expect(writerText(undefined)).toBe("");
+  });
+});

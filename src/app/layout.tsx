@@ -2,11 +2,11 @@ import type { Metadata, Viewport } from "next";
 import { Providers } from "@/components/atlas2/Providers";
 import { STUDIO_THEME_KEY } from "@/lib/atlas2/studio-copy";
 import "./globals.css";
-import "./legacy.css";
 import "./styles/import.css";
 import "./styles/projects.css";
 import "./styles/studio.css";
 import "./styles/editor.css";
+import "./styles/panels.css";
 import "./landing-v2.css";
 
 export const metadata: Metadata = {

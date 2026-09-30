@@ -168,3 +168,4 @@
   .batch-actions > span { margin-right: 0; }
   .batch-actions .btn { width: 100%; }
 }
+.batch-importer.embedded { padding: 0; border: 0; background: none; }

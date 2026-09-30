@@ -24,6 +24,7 @@ export function Dialog({
   className = "",
   dismissible = true,
   hideClose = false,
+  initialFocus = "first",
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -36,6 +37,8 @@ export function Dialog({
   className?: string;
   dismissible?: boolean;
   hideClose?: boolean;
+  /** "first": first control in the body (or [data-autofocus]); "card": the dialog itself. */
+  initialFocus?: "first" | "card";
 }) {
   const titleId = useId();
   const descId = useId();
@@ -49,7 +52,10 @@ export function Dialog({
     const previous = document.activeElement as HTMLElement | null;
     const card = cardRef.current;
     const preferred = card?.querySelector<HTMLElement>("[data-autofocus]");
-    const first = preferred || card?.querySelector<HTMLElement>(`.dialog-body ${FOCUSABLE}`) || card?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = preferred
+      || (initialFocus === "card" ? card : null)
+      || card?.querySelector<HTMLElement>(`.dialog-body ${FOCUSABLE}`)
+      || card?.querySelector<HTMLElement>(FOCUSABLE);
     first?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -80,7 +86,7 @@ export function Dialog({
       if (index >= 0) dialogStack.splice(index, 1);
       if (previous && document.contains(previous)) previous.focus();
     };
-  }, [dismissible]);
+  }, [dismissible, initialFocus]);
 
   return (
     <div
@@ -94,6 +100,7 @@ export function Dialog({
         ref={cardRef}
         className="studio-dialog-card"
         data-size={size}
+        tabIndex={-1}
         role={role}
         aria-modal="true"
         aria-labelledby={titleId}

@@ -825,6 +825,7 @@ textarea.field.review-editor { min-height: 160px; }
   background: var(--scrim);
   animation: fade-in var(--duration-base) ease-out;
 }
+.studio-dialog-card:focus { outline: none; }
 .studio-dialog-card {
   display: flex;
   flex-direction: column;

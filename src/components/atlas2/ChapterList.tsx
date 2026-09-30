@@ -295,6 +295,7 @@ export function ChapterList({
             readOnly={readOnly}
             flash={flash}
             onCandidatesFound={onOpenInbox}
+            embedded
           />
         </Dialog>
       )}

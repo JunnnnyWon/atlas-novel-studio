@@ -72,3 +72,16 @@ export function nextChapterIdAfterDelete(chapterIds: string[], deletedId: string
   if (index < 0) return chapterIds[0] ?? null;
   return chapterIds[index + 1] ?? chapterIds[index - 1] ?? null;
 }
+
+/**
+ * Display-time cleanup for model or legacy text: the internal term "canon"
+ * must never reach the writer. Stored text is left untouched.
+ */
+export function writerText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(/승인(?:된)?\s*canon/gi, "확인한 설정")
+    .replace(/canon\s*(?:으로|로)\s*(등록|확정)/gi, "설정집에 $1")
+    .replace(/\bcanon\b(?=[가-힣])/gi, "설정")
+    .replace(/\bcanon\b/gi, "설정");
+}

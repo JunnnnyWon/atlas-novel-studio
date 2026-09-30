@@ -582,6 +582,7 @@ export function Studio() {
                   setHighlightHint({ start: citation.start, end: citation.end, chapterId: chapterId || undefined });
                 }}
                 assistSession={assistSession}
+                onOpenInbox={() => setInbox(true)}
               />
             </div>
           </>
