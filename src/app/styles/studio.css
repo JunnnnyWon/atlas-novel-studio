@@ -74,7 +74,8 @@ html:has(.studio-root) body {
 .studio-title-sep { flex: none; color: var(--border-strong); font-size: var(--text-lg); }
 .studio-title .chapter-title-input {
   flex: 0 1 auto;
-  min-width: 4em;
+  field-sizing: content;
+  min-width: 3em;
   max-width: 100%;
   padding: 4px var(--space-2);
   border: 1px solid transparent;

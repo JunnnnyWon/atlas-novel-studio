@@ -278,10 +278,12 @@ export function ProjectManager({
             <h1>{FE15.myWorks}</h1>
             <p className="lede">쓰던 회차로 바로 돌아가거나 새 작품을 시작하세요.</p>
           </div>
-          <button type="button" className={`btn btn-lg ${projects.length === 0 ? "btn-primary" : ""}`} onClick={scrollToNewWork}>
-            <Icon name="plus" />
-            새 작품
-          </button>
+          {loadState === "ready" && projects.length > 0 && (
+            <button type="button" className="btn btn-lg" onClick={scrollToNewWork}>
+              <Icon name="plus" />
+              새 작품
+            </button>
+          )}
         </div>
 
         {continueProject && loadState === "ready" && (

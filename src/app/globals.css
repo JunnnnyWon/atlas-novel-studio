@@ -106,30 +106,6 @@
   --shadow-md: 0 1px 3px rgba(28, 34, 32, 0.06), 0 6px 20px rgba(28, 34, 32, 0.08);
   --shadow-lg: 0 2px 8px rgba(28, 34, 32, 0.08), 0 20px 56px rgba(28, 34, 32, 0.18);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
-
-  /* ── Temporary aliases for stylesheets not yet migrated ─────────────── */
-  --ink: var(--bg);
-  --ink-2: var(--surface);
-  --ink-3: var(--surface-2);
-  --fg: var(--text);
-  --fg-mid: var(--text-2);
-  --fg-dim: var(--text-3);
-  --line: var(--border);
-  --line-strong: var(--border-strong);
-  --verdigris: var(--accent);
-  --verdigris-deep: var(--accent-hover);
-  --verdigris-glow: var(--accent-soft);
-  --amber: var(--warn);
-  --amber-glow: var(--warn-soft);
-  --vermilion: var(--danger);
-  --vermilion-glow: var(--danger-soft);
-  --paper-ink: var(--text);
-  --text-2xs: var(--text-xs);
-  --studio-inset: var(--space-4);
-  --studio-head-h: 52px;
-  --studio-list-w: 360px;
-  --manuscript-inline: max(var(--space-6), calc((100% - var(--measure-manuscript)) / 2));
-  --easing-smooth: var(--ease-out);
 }
 
 html[data-theme="dark"] {
@@ -932,14 +908,14 @@ textarea.field.review-editor { min-height: 160px; }
   background: var(--surface);
   box-shadow: var(--shadow-md);
 }
-.studio-gate h1 { font-size: var(--text-3xl); line-height: var(--leading-tight); }
-.studio-gate h1 b { color: var(--accent); }
-.studio-gate .lede { font-size: var(--text-base); }
-.studio-gate .starter { flex-direction: column; align-items: stretch; }
-.studio-gate .starter input { border: 1px solid var(--border-strong); border-radius: var(--r-md); }
-.studio-gate .starter input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.studio-gate .starter .btn { min-height: var(--control-h-lg); }
-.session-login { justify-self: stretch; min-height: var(--control-h-lg); }
+.gate-brand { display: flex; align-items: center; gap: var(--space-3); }
+.gate-sub { padding-left: var(--space-3); border-left: 1px solid var(--border); color: var(--text-3); font-size: var(--text-sm); font-weight: 600; }
+.gate-copy { display: grid; gap: var(--space-2); }
+.studio-gate h1 { font-size: var(--text-2xl); line-height: var(--leading-tight); }
+.studio-gate .lede { font-size: var(--text-md); }
+.gate-form { display: grid; gap: var(--space-2); }
+.gate-form .btn { margin-top: var(--space-2); }
+.session-login { justify-self: stretch; }
 @media (max-width: 480px) {
   .studio-gate-inner { padding: var(--space-6) var(--space-5); }
 }

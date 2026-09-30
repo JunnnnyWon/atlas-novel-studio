@@ -290,6 +290,7 @@ export function Studio() {
   }
 
   const readOnly = projectRole === "viewer";
+  const activeChapterId = resolveStudioChapterId(project.manuscripts, requestedChapterId);
   const pending = pendingCanonCount(project.candidates);
   const revalidation = revalidationCanonCount(project.candidates);
   const trashed = project.manuscripts.filter((chapter) => chapter.deletedAt);
@@ -455,7 +456,7 @@ export function Studio() {
                 aria-label="회차 제목"
                 placeholder="회차 제목"
                 readOnly={writingChrome.readOnly}
-                size={Math.max(4, Math.min(28, writingChrome.title.length + 1))}
+                size={Math.max(2, Math.min(28, writingChrome.title.length + 1))}
               />
               <span className={`save-state save-indicator-v2 ${writingChrome.saveState}`} role="status" aria-live="polite">{writingChrome.saveLabel}</span>
             </>
@@ -512,7 +513,7 @@ export function Studio() {
             <div className="studio-sidebar" id="studio-sidebar">
               <ChapterList
                 project={project}
-                activeId={requestedChapterId || ""}
+                activeId={activeChapterId || ""}
                 readOnly={readOnly}
                 onSelect={selectChapter}
                 onAdd={() => void addChapter()}

@@ -2,7 +2,9 @@
   min-height: 100vh;
   background: #f3f0e8;
   color: #1c1b18;
-  font-family: "IBM Plex Sans KR", "IBM Plex Mono", system-ui, sans-serif;
+  /* The console keeps its own light palette regardless of the app theme. */
+  color-scheme: light;
+  font-family: var(--sans);
   --admin-line: #d9d4c8;
   --admin-ok: #2f6f66;
   --admin-warn: #a56b12;
@@ -11,6 +13,7 @@
 }
 
 .admin-shell * { box-sizing: border-box; }
+.admin-shell :is(h1, h2, h3, h4, h5) { color: inherit; }
 
 .admin-top {
   display: flex;
