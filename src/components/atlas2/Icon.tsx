@@ -19,7 +19,8 @@ export type IconName =
   | "inbox"
   | "focus"
   | "sun"
-  | "moon";
+  | "moon"
+  | "archive";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   close: <path d="M4.5 4.5l7 7m0-7l-7 7" />,
@@ -102,6 +103,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   moon: <path d="M12.75 9.6A5 5 0 0 1 6.4 3.25a5 5 0 1 0 6.35 6.35z" />,
+  archive: (
+    <>
+      <rect x="2.25" y="3" width="11.5" height="3" rx="1" />
+      <path d="M3.25 6v6.25c0 .55.45 1 1 1h7.5c.55 0 1-.45 1-1V6M6.5 8.75h3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 16, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {

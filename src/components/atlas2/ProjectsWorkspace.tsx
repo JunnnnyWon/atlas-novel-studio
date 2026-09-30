@@ -189,6 +189,7 @@ export default function ProjectsWorkspace() {
         onStartFromBatch={startFromBatch}
         onRestoreFromBackup={(backup) => void restoreFromBackup(backup)}
         onOverwriteFromBackup={(id, backup) => void overwriteFromBackup(id, backup)}
+        onNotify={flash}
         sessionUser={session.sessionUser}
         loadState={session.projectsState}
         onRetryProjects={() => void session.refreshRecents()}

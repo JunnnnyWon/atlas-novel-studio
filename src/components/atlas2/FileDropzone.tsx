@@ -7,6 +7,7 @@ import {
   manuscriptFormatError,
   resolveIncomingManuscriptHandler,
 } from "@/lib/atlas2/manuscript-formats";
+import { Icon } from "./Icon";
 
 export function FileDropzone({
   inputRef,
@@ -69,9 +70,9 @@ export function FileDropzone({
       }}
     >
       <input ref={inputRef} type="file" accept={accept} multiple={multiple} hidden onChange={(event) => receive(event.target.files)} />
-      <div className="dropzone-icon" aria-hidden="true">⇧</div>
-      <strong>{state === "loading" ? "파일을 확인하고 있습니다" : dragging ? "여기에 놓아 주세요" : title}</strong>
-      <span>{detail}</span>
+      <span className="dropzone-icon" aria-hidden="true"><Icon name="upload" size={18} /></span>
+      <strong>{state === "loading" ? "파일을 확인하고 있습니다" : dragging ? "여기에 놓으세요" : title}</strong>
+      <span className="dropzone-detail">{detail}</span>
       <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()} disabled={disabled || state === "loading"}>파일 선택</button>
       {children}
     </div>
