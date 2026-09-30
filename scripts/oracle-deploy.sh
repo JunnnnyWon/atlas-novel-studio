@@ -22,7 +22,16 @@ fi
 
 chmod 600 "$ENV_FILE"
 "${COMPOSE[@]}" config --quiet
-"${COMPOSE[@]}" pull atlas-postgres atlas-minio atlas-minio-init
+# Docker Hub no longer serves minio/minio and minio/mc. Refresh what can be
+# pulled and fall back to the images already cached on the VM; `up` below still
+# fails loudly if an image is missing entirely.
+"${COMPOSE[@]}" pull --ignore-pull-failures atlas-postgres atlas-minio atlas-minio-init
+for image in $("${COMPOSE[@]}" config --images atlas-postgres atlas-minio atlas-minio-init); do
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "Required image $image is neither cached nor pullable." >&2
+    exit 1
+  fi
+done
 if [[ "${ATLAS_ENABLE_CADDY:-0}" == "1" ]]; then
   "${COMPOSE[@]}" pull atlas-caddy
 fi
