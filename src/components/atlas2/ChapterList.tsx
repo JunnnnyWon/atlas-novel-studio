@@ -14,8 +14,17 @@ import {
 import { chapterDeleteConfirmMessage, nextChapterIdAfterDelete } from "@/lib/atlas2/studio-copy";
 import { BatchImporter } from "./BatchImporter";
 import { client } from "./client";
+import { useConfirm } from "./Confirm";
+import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
+import { Menu, type MenuEntry } from "./Menu";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 
+function chapterLength(chapter: ManuscriptChapter) {
+  return typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0;
+}
+
+/** Studio sidebar: chapter list with search, per-row menu, import and trash entry points. */
 export function ChapterList({
   project,
   activeId,
@@ -26,6 +35,7 @@ export function ChapterList({
   setProject,
   onOpenInbox,
   onDeleted,
+  onOpenTrash,
 }: {
   project: Project;
   activeId: string;
@@ -36,8 +46,10 @@ export function ChapterList({
   setProject: (project: Project) => void;
   onOpenInbox?: () => void;
   onDeleted?: (nextChapterId: string | null) => void;
+  onOpenTrash?: () => void;
 }) {
-  const [importerOpen, setImporterOpen] = useState(project.manuscripts.length === 0);
+  const confirm = useConfirm();
+  const [importerOpen, setImporterOpen] = useState(false);
   const [status, setStatus] = useState<ChapterWorkflowStatus | "all">("all");
   const [query, setQuery] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
@@ -46,8 +58,10 @@ export function ChapterList({
   const listBodyRef = useRef<HTMLDivElement>(null);
 
   const chapters = visibleChapters(project);
+  const trashed = project.manuscripts.filter((chapter) => chapter.deletedAt).length;
   const filtered = useMemo(() => filterChapters(chapters, { status, query }), [chapters, query, status]);
   const windowed = chapterListWindow(filtered, scrollTop, viewportHeight);
+  const filtering = Boolean(query.trim()) || status !== "all";
 
   useEffect(() => {
     const node = listBodyRef.current;
@@ -58,10 +72,6 @@ export function ChapterList({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (chapters.length === 0) setImporterOpen(true);
-  }, [chapters.length]);
 
   const patchChapter = async (chapter: ManuscriptChapter, patch: Omit<Parameters<typeof client.updateChapter>[2], "baseVersion">) => {
     try {
@@ -92,13 +102,20 @@ export function ChapterList({
 
   const removeChapter = async (chapter: { id: string; title: string }) => {
     if (readOnly) return;
-    if (!window.confirm(chapterDeleteConfirmMessage(chapter.title))) return;
+    const ok = await confirm({
+      title: "회차 삭제",
+      body: `${chapterDeleteConfirmMessage(chapter.title)} 휴지통에서 되돌릴 수 있습니다.`,
+      confirmLabel: "휴지통으로 옮기기",
+      danger: true,
+    });
+    if (!ok) return;
     const nextId = chapter.id === activeId
       ? nextChapterIdAfterDelete(visibleChapters(project).map((item) => item.id), chapter.id)
       : null;
     try {
       const response = await client.deleteChapter(project.id, chapter.id);
       setProject(response.project);
+      flash("회차를 휴지통으로 옮겼습니다.");
       if (chapter.id === activeId) onDeleted?.(nextId);
     } catch (error) {
       flash((error as Error).message, true);
@@ -114,12 +131,17 @@ export function ChapterList({
   };
 
   const mergeWithNext = async (chapter: ManuscriptChapter) => {
-    const next = filtered.find((item) => item.order === chapter.order + 1);
+    const next = chapters.find((item) => item.order === chapter.order + 1);
     if (!next) {
       flash("바로 다음 회차만 합칠 수 있습니다.", true);
       return;
     }
-    if (!window.confirm(`"${chapter.title}"와 "${next.title}"를 한 회차로 합칠까요?`)) return;
+    const ok = await confirm({
+      title: "다음 회차와 합치기",
+      body: `"${chapter.title}" 뒤에 "${next.title}"의 본문을 이어 붙여 한 회차로 만듭니다.`,
+      confirmLabel: "합치기",
+    });
+    if (!ok) return;
     try {
       const response = await client.mergeChapters(project.id, chapter.id, next.id);
       const loaded = await client.getChapter(project.id, chapter.id);
@@ -130,21 +152,47 @@ export function ChapterList({
     }
   };
 
+  const rowMenu = (chapter: ManuscriptChapter): MenuEntry[] => {
+    const current = chapter.workflowStatus || "draft";
+    const canMerge = chapters.some((item) => item.order === chapter.order + 1);
+    return [
+      { heading: "상태" },
+      ...CHAPTER_WORKFLOW_STATUSES.map((item) => ({
+        label: CHAPTER_WORKFLOW_LABEL[item],
+        icon: item === current ? "check" as const : undefined,
+        hint: item === current ? "현재" : undefined,
+        onSelect: () => { if (item !== current) void patchChapter(chapter, { workflowStatus: item }); },
+      })),
+      { separator: true },
+      { label: "다음 회차와 합치기", disabled: !canMerge, testId: "merge-next-chapter", onSelect: () => void mergeWithNext(chapter) },
+      { label: "회차 삭제", danger: true, testId: "chapter-item-delete", onSelect: () => void removeChapter(chapter) },
+    ];
+  };
+
   return (
     <aside className="chapter-list" aria-label="원고 회차">
       <div className="chapter-list-head">
-        <span className="eyebrow">회차 {filtered.length}</span>
-        {!readOnly && <button className="btn btn-sm" onClick={onAdd}>새 회차</button>}
+        <h2>회차 <span className="count">{chapters.length}</span></h2>
+        {!readOnly && (
+          <button type="button" className="icon-command" onClick={onAdd} aria-label="새 회차" title="새 회차">
+            <Icon name="plus" />
+          </button>
+        )}
       </div>
-      <div className="chapter-list-filters">
-        <input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="회차 제목" aria-label="회차 검색" />
-        <select className="field" value={status} onChange={(event) => setStatus(event.target.value as ChapterWorkflowStatus | "all")} aria-label="회차 상태">
-          <option value="all">모든 상태</option>
-          {CHAPTER_WORKFLOW_STATUSES.map((item) => (
-            <option key={item} value={item}>{CHAPTER_WORKFLOW_LABEL[item]}</option>
-          ))}
-        </select>
-      </div>
+      {chapters.length > 3 && (
+        <div className="chapter-list-filters">
+          <label className="chapter-search">
+            <Icon name="search" />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="회차 찾기" aria-label="회차 검색" />
+          </label>
+          <select className="chapter-filter" value={status} onChange={(event) => setStatus(event.target.value as ChapterWorkflowStatus | "all")} aria-label="회차 상태">
+            <option value="all">전체</option>
+            {CHAPTER_WORKFLOW_STATUSES.map((item) => (
+              <option key={item} value={item}>{CHAPTER_WORKFLOW_LABEL[item]}</option>
+            ))}
+          </select>
+        </div>
+      )}
       <div
         ref={listBodyRef}
         className="chapter-list-body"
@@ -160,68 +208,47 @@ export function ChapterList({
         <div style={{ height: windowed.height, position: "relative" }}>
           <div style={{ transform: `translateY(${windowed.offsetY}px)` }}>
             {filtered.slice(windowed.start, windowed.end).map((chapter) => {
-              const canMerge = filtered.some((item) => item.order === chapter.order + 1);
+              const active = chapter.id === activeId;
+              const status = chapter.workflowStatus || "draft";
               return (
                 <div
                   key={chapter.id}
                   className="chapter-item-row"
-                  data-active={chapter.id === activeId ? "true" : undefined}
+                  data-active={active ? "true" : undefined}
+                  data-dragging={draggingId === chapter.id ? "true" : undefined}
                   style={{ height: CHAPTER_ROW_HEIGHT_PX }}
-                  draggable={!readOnly}
+                  draggable={!readOnly && !filtering}
                   onDragStart={() => setDraggingId(chapter.id)}
+                  onDragEnd={() => setDraggingId(null)}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={() => void dropOn(chapter)}
                 >
                   <button
                     type="button"
-                    className="chapter-item chapter-item-v2"
-                    aria-current={chapter.id === activeId}
+                    className="chapter-item"
+                    aria-current={active ? "page" : undefined}
                     title={chapter.title}
                     onClick={() => onSelect(chapter.id)}
                   >
                     <strong>{chapter.title}</strong>
-                    <span>
-                      {CHAPTER_WORKFLOW_LABEL[chapter.workflowStatus || "draft"]}
-                      {" · "}
-                      {typeof chapter.content === "string" ? chapter.content.length.toLocaleString() : (chapter.characterCount || 0).toLocaleString()}자
-                      {chapter.targetCharacters ? ` / ${chapter.targetCharacters.toLocaleString()}` : ""}
+                    <span className="chapter-item-meta">
+                      <span className={`chapter-status s-${status}`}>{CHAPTER_WORKFLOW_LABEL[status]}</span>
+                      <span className="num">
+                        {chapterLength(chapter).toLocaleString("ko-KR")}자
+                        {chapter.targetCharacters ? ` / ${chapter.targetCharacters.toLocaleString("ko-KR")}` : ""}
+                      </span>
                     </span>
                   </button>
                   {!readOnly && (
                     <div className="chapter-item-actions">
-                      <select
-                        className="chapter-status-select"
-                        aria-label={`${chapter.title} 상태`}
-                        value={chapter.workflowStatus || "draft"}
-                        onChange={(event) => void patchChapter(chapter, { workflowStatus: event.target.value as ChapterWorkflowStatus })}
+                      <Menu
+                        items={rowMenu(chapter)}
+                        ariaLabel={`${chapter.title} 회차 메뉴`}
+                        triggerClassName="icon-command"
+                        align="end"
                       >
-                        {CHAPTER_WORKFLOW_STATUSES.map((item) => (
-                          <option key={item} value={item}>{CHAPTER_WORKFLOW_LABEL[item]}</option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="icon-command danger chapter-item-delete"
-                        title="회차 삭제"
-                        aria-label={`${chapter.title} 삭제`}
-                        onClick={() => void removeChapter(chapter)}
-                      >
-                        ×
-                      </button>
-                      {canMerge ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost chapter-item-merge"
-                          data-testid="merge-next-chapter"
-                          title="다음 회차와 합치기"
-                          aria-label="다음 회차와 합치기"
-                          onClick={() => void mergeWithNext(chapter)}
-                        >
-                          합치기
-                        </button>
-                      ) : (
-                        <span className="chapter-item-merge-slot" aria-hidden="true" />
-                      )}
+                        <Icon name="more" />
+                      </Menu>
                     </div>
                   )}
                 </div>
@@ -229,31 +256,48 @@ export function ChapterList({
             })}
           </div>
         </div>
-        {project.manuscripts.length === 0 && (
-          <div className="empty-note">
+        {chapters.length === 0 && (
+          <div className="chapter-list-empty">
             {readOnly
               ? "아직 작성된 회차가 없습니다."
-              : "파일을 가져오는 중이면 이 목록에 회차가 나타납니다. 아니면 새 회차를 만드세요."}
+              : "아직 회차가 없습니다. 새 회차를 만들거나 원고 파일을 가져오세요. 파일을 가져오는 중이면 여기에 회차가 나타납니다."}
           </div>
         )}
-        {!readOnly && (
-          <div className="chapter-importer">
-            <button className="btn btn-sm btn-ghost" aria-expanded={importerOpen} onClick={() => setImporterOpen((value) => !value)}>
-              파일로 회차 추가
-            </button>
-            {importerOpen && (
-              <BatchImporter
-                project={project}
-                setProject={setProject}
-                destination="manuscript"
-                readOnly={readOnly}
-                flash={flash}
-                onCandidatesFound={onOpenInbox}
-              />
-            )}
-          </div>
+        {chapters.length > 0 && filtered.length === 0 && (
+          <div className="chapter-list-empty">조건에 맞는 회차가 없습니다.</div>
         )}
       </div>
+      <div className="chapter-list-foot">
+        {!readOnly && (
+          <button type="button" className="sidebar-link" onClick={() => setImporterOpen(true)}>
+            <Icon name="upload" />
+            파일로 회차 추가
+          </button>
+        )}
+        {onOpenTrash && (
+          <button type="button" className="sidebar-link" onClick={onOpenTrash}>
+            <Icon name="archive" />
+            휴지통{trashed > 0 ? <span className="count">{trashed}</span> : null}
+          </button>
+        )}
+      </div>
+      {importerOpen && (
+        <Dialog
+          title="파일로 회차 추가"
+          description="파일 하나가 회차 하나가 됩니다. 한 파일에 여러 화가 있으면 회차로 나눕니다."
+          size="lg"
+          onClose={() => setImporterOpen(false)}
+        >
+          <BatchImporter
+            project={project}
+            setProject={setProject}
+            destination="manuscript"
+            readOnly={readOnly}
+            flash={flash}
+            onCandidatesFound={onOpenInbox}
+          />
+        </Dialog>
+      )}
     </aside>
   );
 }

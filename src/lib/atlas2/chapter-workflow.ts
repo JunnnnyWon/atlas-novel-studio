@@ -10,7 +10,7 @@ export const CHAPTER_WORKFLOW_LABEL: Record<ChapterWorkflowStatus, string> = {
   published: "공개",
 };
 
-export const CHAPTER_ROW_HEIGHT_PX = 72;
+export const CHAPTER_ROW_HEIGHT_PX = 58;
 
 export function isChapterWorkflowStatus(value: unknown): value is ChapterWorkflowStatus {
   return CHAPTER_WORKFLOW_STATUSES.includes(value as ChapterWorkflowStatus);

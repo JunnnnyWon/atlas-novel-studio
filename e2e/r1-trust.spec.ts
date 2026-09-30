@@ -101,7 +101,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}내려받기.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await page.getByRole("button", { name: "작품 메뉴" }).click();
-    await page.getByRole("button", { name: "투고 자료 만들기" }).click();
+    await page.getByRole("menuitem", { name: "투고 자료 만들기" }).click();
     const wizard = page.getByTestId("export-wizard");
     await expect(wizard).toBeVisible();
     await wizard.getByRole("button", { name: "다음" }).click();
@@ -127,7 +127,7 @@ test.describe("ATLAS R1 Playwright 14", () => {
     const created = await createProjectViaApi(request, `${FIXTURE}태블릿.`);
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await openDockPanel(page, "canon");
-    await expect(page.getByRole("tab", { name: "설정", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "설정집", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 
   test("13. dialog focus trap", async ({ page, request }) => {

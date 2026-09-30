@@ -78,18 +78,26 @@ export async function openStudio(page: Page, projectId: string, chapterId?: stri
   await expect(page.locator("#manuscript-editor")).toBeVisible({ timeout: 20_000 });
 }
 
-const DOCK_MENU = {
-  chapters: "회차",
-  canon: "설정",
+const DOCK_TABS = {
+  canon: "설정집",
   ask: "물어보기",
   review: "설정·연속성 점검",
-  overview: "개요",
+  overview: "작품 개요",
   assist: "다듬기",
 } as const;
 
-export async function openDockPanel(page: Page, panel: keyof typeof DOCK_MENU) {
-  await page.getByTestId("studio-side-panel").click();
-  await page.getByRole("menuitem", { name: DOCK_MENU[panel], exact: true }).click();
+/** Chapters live in the left sidebar; every other panel is a tab of the assistant column. */
+export async function openDockPanel(page: Page, panel: keyof typeof DOCK_TABS | "chapters") {
+  if (panel === "chapters") {
+    const list = page.getByTestId("chapter-list-body");
+    if (!(await list.isVisible())) await page.getByTestId("studio-sidebar-toggle").click();
+    await expect(list).toBeVisible();
+    return;
+  }
+  const assistant = page.getByTestId("studio-assistant");
+  if (!(await assistant.isVisible())) await page.getByTestId("studio-side-panel").click();
+  await assistant.getByRole("tab", { name: DOCK_TABS[panel], exact: true }).click();
+  await expect(assistant.getByRole("tab", { name: DOCK_TABS[panel], exact: true })).toHaveAttribute("aria-selected", "true");
 }
 
 /** Linux CI does not always turn Meta/Control+A into a ProseMirror selection. */

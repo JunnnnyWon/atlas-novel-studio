@@ -33,7 +33,7 @@ export const FE15 = {
   membersSoon: "멤버 및 권한",
   activity: "활동",
   trash: "휴지통",
-  sidePanel: "곁창",
+  sidePanel: "도우미",
 } as const;
 
 export function candidateStatusLabel(status: CandidateStatus): string {

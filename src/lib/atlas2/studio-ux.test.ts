@@ -188,9 +188,12 @@ describe("FE-15 studio copy", () => {
     expect(studioSource).toContain("permanent-delete-chapter");
     expect(studioSource).not.toContain("준비 중");
     expect(dockSource).toContain("FE15.sidePanel");
-    expect(dockSource).toContain("data-testid=\"studio-side-panel\"");
-    expect(dockSource).toContain("DockLauncher");
-    expect(studioSource).toContain("<DockLauncher");
+    expect(studioSource).toContain("data-testid=\"studio-side-panel\"");
+    expect(studioSource).toContain("data-testid=\"studio-sidebar-toggle\"");
+    expect(studioSource).toContain("<ChapterList");
+    expect(dockSource).not.toContain("DockLauncher");
+    expect(studioSource).not.toContain("studio-fab");
+    expect(studioSource).not.toContain("window.confirm");
     expect(studioSource).not.toContain("studio-dock-tabs");
     expect(studioSource).not.toContain("chapter-switcher");
     expect(studioSource).not.toContain("▾");
@@ -236,7 +239,8 @@ describe("studio theme and chapter delete helpers", () => {
     expect(chapterListSource).toContain("mergeChapters");
     expect(chapterListSource).toContain("다음 회차와 합치기");
     expect(chapterListSource).toContain("chapter-item-actions");
-    expect(chapterListSource).toContain("chapter-item-merge-slot");
+    expect(chapterListSource).toContain("useConfirm");
+    expect(chapterListSource).not.toContain("window.confirm");
     expect(chapterListSource).toContain("data-active");
     expect(chapterListSource).toContain("title={chapter.title}");
   });
@@ -255,10 +259,9 @@ describe("writing compose and chapter list width", () => {
     expect(editorSource).not.toContain("studio-empty-tip");
     expect(dockSource).toContain("className=\"dock-tabs\"");
     expect(dockSource).toContain("className=\"dock-chrome\"");
-    expect(dockSource).toContain("className=\"dock-chrome-bar\"");
     expect(dockSource).toContain("short: \"점검\"");
     expect(dockSource).not.toContain("studio-dock-tabs");
-    expect(cssSource).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
+    expect(cssSource).toContain(".studio-shell");
     expect(cssSource).toContain(".manuscript-placeholder");
     expect(cssSource).toContain(".studio-title-sep");
   });
@@ -281,8 +284,8 @@ describe("writing compose and chapter list width", () => {
 
   it("gives chapter titles enough sidebar width to stay readable", () => {
     const cssSource = readAppStyles();
-    expect(cssSource).toContain("--studio-list-w: 360px");
-    expect(cssSource).toContain("grid-template-columns: 4.6rem var(--control-h) 2.8rem");
+    expect(cssSource).toContain("--sidebar-w: 272px");
+    expect(cssSource).toMatch(/\.chapter-item strong \{[\s\S]*?text-overflow: ellipsis;/);
   });
 
   it("collapses selection tools, notes, restore, and analyze into one status band", () => {
@@ -308,19 +311,18 @@ describe("writing compose and chapter list width", () => {
     expect(cssSource).toContain("min-height: 40px");
   });
 
-  it("opens the dock as a right overlay on desktop and a 50dvh sheet on mobile", () => {
+  it("docks the assistant as a column on desktop and a bottom sheet on mobile", () => {
     const cssSource = readAppStyles();
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
     const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
-    expect(cssSource).toContain("width: 380px");
-    expect(cssSource).toContain("max-height: 50dvh");
-    expect(cssSource).toContain(".studio-fab");
-    expect(cssSource).toMatch(/@media \(min-width: 860px\) \{\s*\.studio-dock-scrim \{[\s\S]*?pointer-events: none;/);
+    expect(cssSource).toContain("--assistant-w: 392px");
+    expect(cssSource).toMatch(/@media \(max-width: 859px\) \{[\s\S]*?\.studio-assistant \{[\s\S]*?height: min\(82dvh, 720px\);/);
+    expect(cssSource).not.toContain(".studio-fab");
     expect(dockSource).toContain("dock-handle");
-    expect(dockSource).toContain("{ key: \"chapters\", label: \"회차\" }");
-    expect(dockSource).toContain("aria-haspopup=\"menu\"");
+    expect(dockSource).not.toContain("{ key: \"chapters\"");
+    expect(dockSource).toContain("role=\"tablist\"");
     expect(dockSource).not.toContain("label: \"댓글\"");
-    expect(studioSource).toContain("data-sheet={search.panel === \"chapters\" ? \"chapters\" : undefined}");
+    expect(studioSource).toContain("search.panel !== \"chapters\"");
     expect(studioSource).toContain("onOpenAssistPanel");
   });
 });

@@ -5,9 +5,9 @@ import type { Project } from "@/lib/atlas2/types";
 import { BatchImporter } from "./BatchImporter";
 import type { LiveDraft } from "./ManuscriptEditor";
 import { AssistResultPanel, type AssistSession } from "./AssistResultPanel";
-import { ChapterList } from "./ChapterList";
 import { Coord, Head, KindBadge, ProviderTag, fallbackNotice } from "./studio-shared";
 import { client } from "./client";
+import { Icon } from "./Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
 import { approvedCanonAt, knowledgeSlice, relationshipSlice } from "@/lib/atlas2/temporal-canon";
@@ -30,12 +30,14 @@ import { defaultAskScope } from "@/lib/atlas2/ask-scope";
 import { formatAskAnswer, type AskSpan } from "@/lib/atlas2/ask-answer-format";
 import { isOpenReviewIssue } from "@/lib/atlas2/review-issues";
 
-export const DOCK_TABS: { key: DockPanel; label: string; short?: string }[] = [
-  { key: "chapters", label: "회차" },
-  { key: "canon", label: "설정" },
+export type AssistantPanel = Exclude<DockPanel, "chapters">;
+
+/** Tabs of the assistant column. Chapters live in the left sidebar, not here. */
+export const DOCK_TABS: { key: AssistantPanel; label: string; short?: string }[] = [
+  { key: "canon", label: "설정집" },
   { key: "ask", label: "물어보기" },
   { key: "review", label: "설정·연속성 점검", short: "점검" },
-  { key: "overview", label: "개요" },
+  { key: "overview", label: "작품 개요", short: "개요" },
   { key: "assist", label: "다듬기" },
 ];
 
@@ -43,103 +45,39 @@ export function DockTabs({
   panel,
   onPanel,
 }: {
-  panel: DockPanel | null;
+  panel: AssistantPanel;
   onPanel: (panel: DockPanel | null) => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const index = DOCK_TABS.findIndex((tab) => tab.key === panel);
+    const next = DOCK_TABS[(index + (event.key === "ArrowRight" ? 1 : -1) + DOCK_TABS.length) % DOCK_TABS.length];
+    onPanel(next.key);
+    window.requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${next.key}"]`)?.focus());
+  };
   return (
     <div className="dock-chrome">
-      {panel && (
-        <div className="dock-chrome-bar">
-          <button type="button" className="dock-close" onClick={() => onPanel(null)} aria-label="곁창 닫기">
-            닫기
-          </button>
-        </div>
-      )}
-      <div className="dock-tabs" role="tablist" aria-label="곁창 메뉴">
+      <div className="dock-tabs" role="tablist" aria-label="도우미" ref={listRef} onKeyDown={onKeyDown}>
         {DOCK_TABS.map((tab) => (
           <button
             key={tab.key}
+            type="button"
             role="tab"
+            data-tab={tab.key}
             className="dock-tab"
             aria-label={tab.label}
             aria-selected={panel === tab.key}
-            onClick={() => onPanel(panel === tab.key ? null : tab.key)}
+            tabIndex={panel === tab.key ? 0 : -1}
+            onClick={() => onPanel(tab.key)}
           >
             {tab.short || tab.label}
           </button>
         ))}
       </div>
-    </div>
-  );
-}
-
-export function DockLauncher({
-  panel,
-  onPanel,
-}: {
-  panel: DockPanel | null;
-  onPanel: (panel: DockPanel) => void;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && rootRef.current?.contains(target)) return;
-      setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [menuOpen]);
-
-  return (
-    <div
-      ref={rootRef}
-      className="studio-fab"
-      data-open={menuOpen ? "1" : undefined}
-      data-dock={panel ? "1" : undefined}
-    >
-      {menuOpen && (
-        <div className="studio-fab-menu" role="menu" aria-label="곁창 메뉴">
-          {DOCK_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="menuitem"
-              className="studio-fab-item"
-              aria-current={panel === tab.key ? "true" : undefined}
-              onClick={() => {
-                onPanel(tab.key);
-                setMenuOpen(false);
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
-      <button
-        type="button"
-        className="studio-fab-button"
-        data-testid="studio-side-panel"
-        aria-label={FE15.sidePanel}
-        aria-expanded={menuOpen}
-        aria-haspopup="menu"
-        onClick={() => setMenuOpen((value) => !value)}
-      >
-        <span className="studio-fab-icon" aria-hidden="true" />
+      <button type="button" className="icon-command dock-close" onClick={() => onPanel(null)} aria-label={`${FE15.sidePanel} 닫기`} title="닫기 (Esc)">
+        <Icon name="close" />
       </button>
     </div>
   );
@@ -159,16 +97,10 @@ export function Dock({
   onJumpToCitation,
   onOverviewDirtyChange,
   assistSession,
-  activeChapterId,
-  onSelectChapter,
-  onAddChapter,
-  onChapterDeleted,
-  onOpenInbox,
-  closeOnChapterSelect,
 }: {
   project: Project;
   setProject: (project: Project) => void;
-  panel: DockPanel;
+  panel: AssistantPanel;
   onPanel: (panel: DockPanel | null) => void;
   busy: string | null;
   setBusy: (value: string | null) => void;
@@ -179,40 +111,12 @@ export function Dock({
   onJumpToCitation?: (citation: ContextCitation) => void;
   onOverviewDirtyChange?: (dirty: boolean) => void;
   assistSession?: AssistSession | null;
-  activeChapterId?: string | null;
-  onSelectChapter?: (chapterId: string) => void;
-  onAddChapter?: () => void;
-  onChapterDeleted?: (chapterId: string | null) => void;
-  onOpenInbox?: () => void;
-  closeOnChapterSelect?: boolean;
 }) {
   return (
-    <section className="studio-dock-sheet" aria-label="곁창">
-      <button type="button" className="dock-handle" aria-label="곁창 닫기" onClick={() => onPanel(null)} />
+    <section className="studio-dock-sheet" aria-label={FE15.sidePanel} data-testid="studio-assistant">
+      <button type="button" className="dock-handle" aria-label={`${FE15.sidePanel} 닫기`} onClick={() => onPanel(null)} />
       <DockTabs panel={panel} onPanel={onPanel} />
-      <div className="dock-body" data-panel={panel}>
-        {panel === "chapters" && (
-          <ChapterList
-            project={project}
-            activeId={activeChapterId || ""}
-            readOnly={readOnly}
-            onSelect={(id) => {
-              onSelectChapter?.(id);
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-            onAdd={() => {
-              onAddChapter?.();
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-            flash={flash}
-            setProject={setProject}
-            onOpenInbox={onOpenInbox}
-            onDeleted={(id) => {
-              onChapterDeleted?.(id);
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-          />
-        )}
+      <div className="dock-body" data-panel={panel} role="tabpanel" aria-label={DOCK_TABS.find((tab) => tab.key === panel)?.label}>
         {panel === "canon" && <BiblePanel project={project} setProject={setProject} flash={flash} readOnly={readOnly} onOpenSources={onOpenSources} />}
         {panel === "ask" && <AskPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onJumpToCitation={onJumpToCitation} currentChapterId={draft?.chapterId} />}
         {panel === "review" && <ReviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} draft={draft} readOnly={readOnly} onJumpToCitation={onJumpToCitation} />}

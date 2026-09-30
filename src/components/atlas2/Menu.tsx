@@ -97,6 +97,8 @@ export function Menu({
     else if (event.key === "Tab") setOpen(false);
   };
 
+  const withIcons = items.some((entry) => isAction(entry) && entry.icon);
+
   return (
     <div className="menu-anchor" ref={rootRef}>
       <button
@@ -148,7 +150,7 @@ export function Menu({
                   entry.onSelect();
                 }}
               >
-                {entry.icon && <Icon name={entry.icon} />}
+                {entry.icon ? <Icon name={entry.icon} /> : withIcons ? <span className="menu-icon-spacer" aria-hidden="true" /> : null}
                 <span>{entry.label}</span>
                 {entry.hint && <span className="menu-hint">{entry.hint}</span>}
               </button>

@@ -45,6 +45,8 @@ import { FE15 } from "@/lib/atlas2/studio-copy";
 import { locateExcerpt } from "@/lib/atlas2/excerpt-locate";
 import type { ReviewIssue } from "@/lib/atlas2/types";
 import type { AssistSession } from "./AssistResultPanel";
+import { BatchImporter } from "./BatchImporter";
+import { Icon } from "./Icon";
 
 const ASSIST_EDIT: { key: ManuscriptAssistAction; label: string }[] = [
   { key: "polish-sentence", label: "문장 다듬기" },
@@ -459,6 +461,7 @@ export function ManuscriptEditor({
   onIssueJump,
   onAssistSession,
   onOpenAssistPanel,
+  onOpenPanel,
 }: {
   project: Project;
   setProject: (project: Project) => void;
@@ -481,6 +484,7 @@ export function ManuscriptEditor({
   onIssueJump?: (issue: ReviewIssue) => void;
   onAssistSession?: (session: AssistSession | null) => void;
   onOpenAssistPanel?: () => void;
+  onOpenPanel?: (panel: "overview" | "canon") => void;
 }) {
   const requested = chapterId
     ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
@@ -1294,7 +1298,27 @@ export function ManuscriptEditor({
           </div>
         </>
       ) : (
-        <div className="empty-writing">{readOnly ? <span className="empty-note">아직 작성된 회차가 없습니다.</span> : <button className="btn btn-primary" onClick={onAddChapter}>첫 회차 만들기</button>}</div>
+        <div className="empty-writing">
+          <div className="empty-writing-card">
+            <span className="empty-writing-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
+            {readOnly ? (
+              <>
+                <h2>아직 작성된 회차가 없습니다</h2>
+                <p>작가가 회차를 만들면 여기에서 읽을 수 있습니다.</p>
+              </>
+            ) : (
+              <>
+                <h2>첫 회차를 시작하세요</h2>
+                <p>빈 회차에 바로 쓰거나 이미 쓴 원고 파일을 가져오세요. 원고를 쓴 뒤 <b>{FE15.analyzeChapter}</b>를 누르면 인물·설정 후보가 모입니다.</p>
+                <div className="btn-row empty-writing-actions">
+                  <button className="btn btn-primary btn-lg" onClick={onAddChapter}>빈 회차로 시작</button>
+                  {onOpenPanel && project.logline && <button className="btn btn-lg" onClick={() => onOpenPanel("overview")}>기획 초안 보기</button>}
+                </div>
+                <BatchImporter project={project} setProject={setProject} destination="manuscript" readOnly={readOnly} flash={flash} onCandidatesFound={onOpenInbox} />
+              </>
+            )}
+          </div>
+        </div>
       )}
       {conflict && (
         <ConflictDialog

@@ -5,6 +5,7 @@ import "./globals.css";
 import "./legacy.css";
 import "./styles/import.css";
 import "./styles/projects.css";
+import "./styles/studio.css";
 import "./landing-v2.css";
 
 export const metadata: Metadata = {

@@ -8,11 +8,11 @@ test.describe("spec close leftovers", () => {
     await openDockPanel(page, "overview");
     await page.getByRole("textbox", { name: "작품 제목" }).fill("바뀐 제목");
     await expect(page.getByTestId("overview-dirty")).toBeVisible();
-    page.once("dialog", (dialog) => {
-      expect(dialog.message()).toContain("저장하지 않은 개요");
-      void dialog.dismiss();
-    });
-    await page.locator(".dock-close").click();
+    await page.getByRole("button", { name: "도우미 닫기" }).first().click();
+    const guard = page.getByRole("alertdialog", { name: /저장하지 않은 개요/ });
+    await expect(guard).toBeVisible();
+    await guard.getByRole("button", { name: "계속 고치기" }).click();
+    await expect(guard).toHaveCount(0);
     await expect(page.getByTestId("overview-dirty")).toBeVisible();
   });
 
@@ -24,7 +24,9 @@ test.describe("spec close leftovers", () => {
     });
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await openDockPanel(page, "chapters");
-    await expect(page.getByTestId("merge-next-chapter").first()).toBeVisible();
+    await page.getByRole("button", { name: /회차 메뉴$/ }).first().click();
+    await expect(page.getByTestId("merge-next-chapter")).toBeVisible();
+    await expect(page.getByTestId("merge-next-chapter")).toBeEnabled();
   });
 
   test("제안 수락 전에는 원고가 그대로다", async ({ page, request }) => {
