@@ -7,7 +7,7 @@ import "./styles/projects.css";
 import "./styles/studio.css";
 import "./styles/editor.css";
 import "./styles/panels.css";
-import "./landing-v2.css";
+import "./styles/landing.css";
 
 export const metadata: Metadata = {
   title: "ATLAS. 쓴 문장이 기준이 된다",
