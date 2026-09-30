@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createProjectViaApi, openStudio, settleProjectsPage, unlock, waitForFonts } from "./helpers";
+import { createProjectViaApi, openDockPanel, openStudio, settleProjectsPage, unlock, waitForFonts } from "./helpers";
 
 const viewports = [
   { name: "390", width: 390, height: 844 },
@@ -58,13 +58,12 @@ test.describe("visual regression", () => {
     await expect(page).toHaveScreenshot("manuscript-390.png", screenshotOptions);
   });
 
-  test("원고 곁창 1024", async ({ page, request }) => {
+  test("원고 도우미 1024", async ({ page, request }) => {
     await seedTheme(page, "light");
     await page.setViewportSize({ width: 1024, height: 1366 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByTestId("studio-side-panel").click();
-    await page.getByRole("menuitem", { name: "설정", exact: true }).click();
+    await openDockPanel(page, "canon");
     await expect(page.getByRole("heading", { name: "설정집" })).toBeVisible();
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-dock-1024.png", screenshotOptions);
@@ -84,21 +83,20 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
+    await page.getByTestId("primary-toolbar").getByRole("button", { name: /^글자 모양/ }).click();
     await expect(page.getByRole("group", { name: "표시 설정" })).toBeVisible();
     await expect(page.getByLabel("글꼴")).toBeVisible();
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-display-1440.png", screenshotOptions);
   });
 
-  test("원고 회차 메뉴 1440", async ({ page, request }) => {
+  test("원고 회차 목록 1440", async ({ page, request }) => {
     await seedTheme(page, "light");
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
-    await page.getByTestId("studio-side-panel").click();
-    await page.getByRole("menuitem", { name: "회차" }).click();
-    await expect(page.getByRole("tab", { name: "회차" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByTestId("chapter-list-body")).toBeVisible();
+    await openDockPanel(page, "chapters");
+    await expect(page.getByTestId("studio-sidebar-toggle")).toHaveAttribute("aria-expanded", "true");
     await waitForFonts(page);
     await expect(page).toHaveScreenshot("manuscript-chapter-menu-1440.png", screenshotOptions);
   });

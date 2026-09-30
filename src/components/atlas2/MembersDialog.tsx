@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { client } from "./client";
 import { FE15 } from "@/lib/atlas2/studio-copy";
+import { useConfirm } from "./Confirm";
+import { Dialog } from "./Dialog";
 
 const ROLE_LABEL = { owner: "소유", writer: "작성", viewer: "보기" } as const;
 
@@ -21,6 +23,7 @@ export function MembersDialog({
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"viewer" | "writer">("writer");
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
     const response = await client.listMembers(projectId);
@@ -60,7 +63,13 @@ export function MembersDialog({
   };
 
   const remove = async (userId: string) => {
-    if (!window.confirm("이 멤버를 작품에서 제거할까요?")) return;
+    const ok = await confirm({
+      title: "이 멤버를 작품에서 뺄까요?",
+      body: "더 이상 이 작품을 열 수 없습니다. 쓴 원고와 기록은 그대로 남습니다.",
+      confirmLabel: "멤버 빼기",
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await client.removeMember(projectId, userId);
@@ -75,65 +84,71 @@ export function MembersDialog({
   const canAdmin = role === "owner";
 
   return (
-    <div className="studio-dialog" role="dialog" aria-labelledby="members-title" data-testid="members-dialog">
-      <div className="studio-dialog-card">
-        <div className="content-toolbar">
-          <h2 id="members-title">{FE15.membersSoon}</h2>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
-        </div>
-        {!enabled ? (
-          <p className="dock-note">멤버는 서버 작품에서만 초대하고 역할을 바꿀 수 있습니다. 지금 이 작업실은 파일로 저장된 작품입니다. 실시간으로 같은 원고를 함께 고치는 기능은 이 버전 범위가 아닙니다.</p>
-        ) : (
-          <>
-            {canAdmin && (
-              <form
-                className="panel panel-v2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void invite();
-                }}
-              >
-                <label className="label" htmlFor="member-email">이메일로 초대</label>
+    <Dialog
+      title={FE15.membersSoon}
+      description="작성 권한은 원고와 설정을 고칠 수 있고, 보기 권한은 읽기만 합니다."
+      testId="members-dialog"
+      onClose={onClose}
+    >
+      {!enabled ? (
+        <p className="callout">멤버는 서버 작품에서만 초대하고 역할을 바꿀 수 있습니다. 지금 이 작업실은 파일로 저장된 작품입니다. 실시간으로 같은 원고를 함께 고치는 기능은 이 버전 범위가 아닙니다.</p>
+      ) : (
+        <>
+          {canAdmin && (
+            <form
+              className="invite-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void invite();
+              }}
+            >
+              <label className="label" htmlFor="member-email">이메일로 초대</label>
+              <div className="invite-row">
                 <input id="member-email" className="field" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="writer@example.com" aria-label="초대 이메일" />
-                <select className="field" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as "viewer" | "writer")} aria-label="초대 역할">
+                <select className="field invite-role" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as "viewer" | "writer")} aria-label="초대 역할">
                   <option value="writer">작성</option>
                   <option value="viewer">보기</option>
                 </select>
-                <button className="btn btn-sm btn-primary" type="submit" disabled={busy || !email.trim()} data-testid="invite-member">
+                <button className="btn btn-primary" type="submit" disabled={busy || !email.trim()} data-testid="invite-member">
                   초대
                 </button>
-              </form>
-            )}
-            {members.length === 0 ? (
-              <p className="empty-note">아직 멤버가 없습니다.</p>
-            ) : (
-              <ul className="stage-stack">
-                {members.map((member) => (
-                  <li key={member.id} className="bible-item">
-                    <div className="t">{member.displayName || member.email || member.id} <span className="badge badge-spaced">{ROLE_LABEL[member.role]}</span></div>
-                    {canAdmin && (
-                      <div className="btn-row">
-                        <select
-                          className="field"
-                          value={member.role}
-                          aria-label={`${member.email || member.id} 역할`}
-                          onChange={(event) => void changeRole(member.id, event.target.value as "viewer" | "writer" | "owner")}
-                          disabled={busy}
-                        >
-                          <option value="owner">소유</option>
-                          <option value="writer">작성</option>
-                          <option value="viewer">보기</option>
-                        </select>
-                        <button className="btn btn-sm btn-ghost" onClick={() => void remove(member.id)} disabled={busy}>제거</button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+              </div>
+            </form>
+          )}
+          {members.length === 0 ? (
+            <p className="empty-note">아직 멤버가 없습니다.</p>
+          ) : (
+            <ul className="simple-list">
+              {members.map((member) => (
+                <li key={member.id}>
+                  <div className="simple-list-main">
+                    <strong>{member.displayName || member.email || member.id}</strong>
+                    {member.displayName && member.email && <span className="muted">{member.email}</span>}
+                  </div>
+                  {canAdmin ? (
+                    <div className="btn-row">
+                      <select
+                        className="field field-sm"
+                        value={member.role}
+                        aria-label={`${member.email || member.id} 역할`}
+                        onChange={(event) => void changeRole(member.id, event.target.value as "viewer" | "writer" | "owner")}
+                        disabled={busy}
+                      >
+                        <option value="owner">소유</option>
+                        <option value="writer">작성</option>
+                        <option value="viewer">보기</option>
+                      </select>
+                      <button type="button" className="btn btn-sm btn-ghost danger-text" onClick={() => void remove(member.id)} disabled={busy}>빼기</button>
+                    </div>
+                  ) : (
+                    <span className="badge">{ROLE_LABEL[member.role]}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }

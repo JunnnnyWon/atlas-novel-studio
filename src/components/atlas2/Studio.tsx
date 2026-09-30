@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
 import { client, collectCursorPages } from "./client";
@@ -13,26 +13,40 @@ import {
   type DockPanel,
   type StudioSearch,
 } from "@/lib/atlas2/studio-url";
-import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, applyStudioTheme, parseStudioTheme, STUDIO_THEME_KEY, STUDIO_TIP_KEY, type StudioTheme, FE15 } from "@/lib/atlas2/studio-copy";
+import { PENDING_INBOX_LABEL, pendingCanonCount, revalidationCanonCount, STUDIO_TIP_KEY, type StudioTheme, FE15 } from "@/lib/atlas2/studio-copy";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { shouldAutoSuggestOverview } from "@/lib/atlas2/overview-status";
 import { chapterDeleteImpact } from "@/lib/atlas2/source-lifecycle";
 import { writeLastStudio } from "@/lib/atlas2/last-studio";
 import { AccessGate, NetworkErrorGate, SessionGate } from "./AccessGate";
-import { ThemeToggle } from "./ThemeToggle";
-import { Dock, DockLauncher, ExportDialog, SourcesDialog } from "./Dock";
+import { ThemeToggle, readDocumentTheme, writeTheme } from "./ThemeToggle";
+import { Dock, ExportDialog, SourcesDialog, type AssistantPanel } from "./Dock";
+import { ChapterList } from "./ChapterList";
 import { InboxOverlay } from "./InboxOverlay";
 import { ManuscriptEditor, type LiveDraft, type WritingChrome } from "./ManuscriptEditor";
 import type { AssistSession } from "./AssistResultPanel";
 import { MembersDialog } from "./MembersDialog";
 import { ActivityDialog } from "./ActivityDialog";
+import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
+import { Menu, type MenuEntry } from "./Menu";
+import { useConfirm } from "./Confirm";
 import { useAtlasSession } from "./useAtlasSession";
+
+const SIDEBAR_KEY = "atlas-studio-sidebar";
+const DESKTOP_QUERY = "(min-width: 860px)";
+const WIDE_QUERY = "(min-width: 1280px)";
+
+function matches(query: string) {
+  return typeof window !== "undefined" && window.matchMedia(query).matches;
+}
 
 export function Studio() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
   const session = useAtlasSession();
+  const confirm = useConfirm();
   const pathParts = pathname.split("/").filter(Boolean);
   const projectId = pathParts[1] || "";
   const requestedChapterId = pathParts[2] || null;
@@ -46,7 +60,6 @@ export function Studio() {
   const [draft, setDraft] = useState<LiveDraft | null>(null);
   const [writingChrome, setWritingChrome] = useState<WritingChrome | null>(null);
   const [assistSession, setAssistSession] = useState<AssistSession | null>(null);
-  const [workMenu, setWorkMenu] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -56,16 +69,20 @@ export function Studio() {
   const [highlightHint, setHighlightHint] = useState<{ start?: number; end?: number; chapterId?: string } | null>(null);
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [showTip, setShowTip] = useState(false);
-  const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() => matches(DESKTOP_QUERY));
+  const [isWide, setIsWide] = useState(() => matches(WIDE_QUERY));
   const [coarsePointer, setCoarsePointer] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const overviewKickRef = useRef<string | null>(null);
   const overviewDirtyRef = useRef(false);
-  const lastPanelRef = useRef<DockPanel>("chapters");
-  const rootRef = useRef<HTMLDivElement>(null);
+  const lastPanelRef = useRef<AssistantPanel>("canon");
+  const toastTimerRef = useRef(0);
 
   const flash = useCallback((msg: string, err = false) => {
+    window.clearTimeout(toastTimerRef.current);
     setToast({ msg, err });
-    window.setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), err ? 5200 : 3200);
   }, []);
 
   const commitProject = useCallback((incoming: Project) => {
@@ -73,42 +90,27 @@ export function Studio() {
   }, []);
 
   useEffect(() => {
-    const nextTheme = parseStudioTheme(window.localStorage.getItem(STUDIO_THEME_KEY));
-    setTheme(nextTheme);
-    applyStudioTheme(nextTheme);
+    setTheme(readDocumentTheme());
     setShowTip(window.localStorage.getItem(STUDIO_TIP_KEY) !== "1");
-    const desktop = window.matchMedia("(min-width: 860px)");
+    setSidebarPinned(window.localStorage.getItem(SIDEBAR_KEY) !== "0");
+    const desktop = window.matchMedia(DESKTOP_QUERY);
+    const wide = window.matchMedia(WIDE_QUERY);
     const coarse = window.matchMedia("(pointer: coarse)");
     const sync = () => {
       setIsDesktop(desktop.matches);
+      setIsWide(wide.matches);
       setCoarsePointer(coarse.matches);
     };
     sync();
     desktop.addEventListener("change", sync);
+    wide.addEventListener("change", sync);
     coarse.addEventListener("change", sync);
     return () => {
       desktop.removeEventListener("change", sync);
+      wide.removeEventListener("change", sync);
       coarse.removeEventListener("change", sync);
     };
   }, []);
-
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const measure = () => {
-      const topbar = root.querySelector(".studio-topbar");
-      const height = topbar?.getBoundingClientRect().height || 0;
-      root.style.setProperty("--studio-chrome-h", `${Math.round(height)}px`);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [project, workMenu, search.focus]);
 
   const go = useCallback((
     next: { chapterId?: string | null; search?: Partial<StudioSearch> },
@@ -121,40 +123,49 @@ export function Studio() {
     else router.replace(href);
   }, [projectId, requestedChapterId, router, search]);
 
+  const confirmDiscardOverview = useCallback(async () => {
+    if (!overviewDirtyRef.current) return true;
+    return confirm({
+      title: "저장하지 않은 개요가 있습니다",
+      body: "지금 닫으면 고친 내용이 사라집니다. 닫을까요?",
+      confirmLabel: "저장하지 않고 닫기",
+      cancelLabel: "계속 고치기",
+      danger: true,
+    });
+  }, [confirm]);
+
+  const closePanel = useCallback(() => {
+    const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
+    window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
+    if (pushed) router.back();
+    else go({ search: { panel: null } }, "replace");
+  }, [go, projectId, router]);
+
+  // `?panel=chapters` (older links) opens the sidebar instead of a dock tab.
   useEffect(() => {
-    if (!search.panel) return;
+    if (search.panel !== "chapters") return;
+    if (matches(WIDE_QUERY)) {
+      setSidebarPinned(true);
+      window.localStorage.setItem(SIDEBAR_KEY, "1");
+    } else {
+      setDrawerOpen(true);
+    }
+    go({ search: { panel: null } }, "replace");
+  }, [go, search.panel]);
+
+  useEffect(() => {
+    if (!search.panel || search.panel === "chapters") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       if (search.panel === "overview" && overviewDirtyRef.current) {
-        if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
+        void confirmDiscardOverview().then((ok) => { if (ok) closePanel(); });
+        return;
       }
-      const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
-      window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
-      if (pushed) router.back();
-      else go({ search: { panel: null } }, "replace");
+      closePanel();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [go, projectId, router, search.panel]);
-
-  useEffect(() => {
-    if (!workMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest(".studio-popover, [aria-expanded='true']")) return;
-      setWorkMenu(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setWorkMenu(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [workMenu]);
+  }, [closePanel, confirmDiscardOverview, search.panel]);
 
   useEffect(() => {
     if (!session.canAccess) return;
@@ -174,13 +185,7 @@ export function Studio() {
           collectCursorPages((cursor) => client.listAnswers(projectId, { cursor }), 80),
         ]);
         if (cancelled) return;
-        let next = {
-          ...meta,
-          candidates,
-          sources,
-          reviews,
-          answers,
-        };
+        let next = { ...meta, candidates, sources, reviews, answers };
         if (chapterRes?.chapter) next = mergeLoadedChapter(next, chapterRes.chapter, true);
         setProject(next);
       } catch (error) {
@@ -263,51 +268,75 @@ export function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project?.id, project?.manuscripts.length, projectRole]);
 
-  const applyTheme = (value: StudioTheme) => {
-    setTheme(value);
-    window.localStorage.setItem(STUDIO_THEME_KEY, value);
-    applyStudioTheme(value);
-  };
-
   if (session.authMode === "loading") return <div className="studio-boot" />;
   if (session.authMode === "error") return <NetworkErrorGate onRetry={session.retryHealth} />;
   if (!session.canAccess) return session.authMode === "session" ? <SessionGate /> : <AccessGate onUnlock={session.unlock} error={session.betaError} />;
   if (loadError) {
     return (
       <div className="studio-boot">
+        <strong>작품을 열 수 없습니다</strong>
         <p>{loadError}</p>
-        <button className="btn" onClick={() => router.push("/" as Route)}>홈으로</button>
+        <button className="btn btn-primary" onClick={() => router.push("/projects" as Route)}>내 작품으로</button>
       </div>
     );
   }
-  if (!project) return <div className="studio-boot">작품을 여는 중</div>;
+  if (!project) {
+    return (
+      <div className="studio-boot" aria-busy="true">
+        <span className="spinner" />
+        작품을 여는 중
+      </div>
+    );
+  }
 
   const readOnly = projectRole === "viewer";
+  const activeChapterId = resolveStudioChapterId(project.manuscripts, requestedChapterId);
   const pending = pendingCanonCount(project.candidates);
   const revalidation = revalidationCanonCount(project.candidates);
+  const trashed = project.manuscripts.filter((chapter) => chapter.deletedAt);
   const focus = search.focus;
-  const showDock = !focus;
-  const showDockSheet = showDock && Boolean(search.panel);
+  const assistantPanel: AssistantPanel | null = search.panel && search.panel !== "chapters" ? search.panel : null;
+  const assistantOpen = Boolean(assistantPanel) && !focus;
+  const sidebarDocked = isWide && sidebarPinned;
+  const sidebarVisible = !focus && (isWide ? sidebarPinned : drawerOpen);
 
-  const setPanel = (panel: DockPanel | null) => {
-    setWorkMenu(false);
-    if (search.panel === "overview" && panel !== "overview" && overviewDirtyRef.current) {
-      if (!window.confirm("저장하지 않은 개요가 있습니다. 닫을까요?")) return;
-    }
-    if (panel) lastPanelRef.current = panel;
-    if (!panel && search.panel) {
-      const pushed = window.sessionStorage.getItem(`atlas-dock-${projectId}`) === "1";
-      window.sessionStorage.removeItem(`atlas-dock-${projectId}`);
-      if (pushed) {
-        router.back();
-        return;
-      }
-      go({ search: { panel: null } }, "replace");
+  const setPanel = async (panel: DockPanel | null) => {
+    if (panel === "chapters") {
+      openSidebar();
       return;
     }
-    const opening = !search.panel && Boolean(panel);
+    if (assistantPanel === "overview" && panel !== "overview" && !(await confirmDiscardOverview())) return;
+    if (panel) lastPanelRef.current = panel;
+    if (!panel) {
+      if (search.panel) closePanel();
+      return;
+    }
+    const opening = !search.panel;
     if (opening) window.sessionStorage.setItem(`atlas-dock-${projectId}`, "1");
-    go({ search: { panel } }, opening ? "push" : "replace");
+    if (!isWide) setDrawerOpen(false);
+    go({ search: { panel, focus: false } }, opening ? "push" : "replace");
+  };
+  const toggleAssistant = () => void setPanel(assistantOpen ? null : lastPanelRef.current);
+  const openSidebar = () => {
+    if (isWide) {
+      setSidebarPinned(true);
+      window.localStorage.setItem(SIDEBAR_KEY, "1");
+    } else {
+      setDrawerOpen(true);
+    }
+    if (focus) go({ search: { focus: false } }, "replace");
+  };
+  const toggleSidebar = () => {
+    if (sidebarVisible) {
+      if (isWide) {
+        setSidebarPinned(false);
+        window.localStorage.setItem(SIDEBAR_KEY, "0");
+      } else {
+        setDrawerOpen(false);
+      }
+      return;
+    }
+    openSidebar();
   };
   const setInbox = (inbox: boolean) => {
     if (!inbox && search.inbox) {
@@ -325,106 +354,181 @@ export function Studio() {
   };
   const toggleFocus = () => go({ search: { focus: !search.focus } }, "replace");
   const goProjects = () => router.push("/projects" as Route);
+  const selectChapter = (id: string) => {
+    go({ chapterId: id }, "push");
+    if (!isWide) setDrawerOpen(false);
+  };
   const addChapter = async () => {
     try {
       const response = await client.createChapter(project.id);
       setProject(mergeLoadedChapter(mergeProjectMetadata(project, response.project), response.chapter, true));
       go({ chapterId: response.chapter.id }, "push");
+      if (!isWide) setDrawerOpen(false);
     } catch (error) {
       flash((error as Error).message, true);
     }
   };
+  const toggleTheme = () => {
+    const next: StudioTheme = theme === "light" ? "dark" : "light";
+    writeTheme(next);
+    setTheme(next);
+  };
+  const restoreChapter = (chapterId: string) => {
+    void client.restoreChapter(project.id, chapterId)
+      .then((response) => {
+        setProject(mergeProjectMetadata(project, response.project));
+        flash("회차를 되돌렸습니다.");
+      })
+      .catch((error) => flash(error.message, true));
+  };
+  const deleteChapterForever = async (chapter: { id: string; title: string }) => {
+    const impact = chapterDeleteImpact(project, chapter.id);
+    const ok = await confirm({
+      title: `"${chapter.title}"을 영구 삭제할까요?`,
+      body: `회차 본문이 완전히 지워지고 되돌릴 수 없습니다. 이 회차에서 나온 분석본 ${impact.sourceCount}개와 설정 ${impact.canonCount}개가 근거를 잃습니다.`,
+      confirmLabel: "영구 삭제",
+      danger: true,
+    });
+    if (!ok) return;
+    void client.deleteChapter(project.id, chapter.id, { permanent: true })
+      .then((response) => {
+        setProject(mergeProjectMetadata(project, response.project));
+        flash("회차를 영구 삭제했습니다.");
+      })
+      .catch((error) => flash(error.message, true));
+  };
+
+  const workMenu: MenuEntry[] = [
+    { heading: "작품" },
+    { label: "작품 개요", icon: "file", onSelect: () => void setPanel("overview") },
+    { label: FE15.addNote, icon: "plus", onSelect: () => setSourcesOpen(true) },
+    { label: FE15.submissionPack, icon: "upload", onSelect: () => setExportOpen(true) },
+    { separator: true },
+    { label: FE15.membersSoon, onSelect: () => setMembersOpen(true) },
+    { label: FE15.activity, icon: "history", onSelect: () => setActivityOpen(true) },
+    { label: FE15.trash, icon: "archive", hint: trashed.length ? `${trashed.length}` : undefined, onSelect: () => setTrashOpen(true) },
+    { separator: true },
+    { label: theme === "light" ? "어두운 화면" : "밝은 화면", icon: theme === "light" ? "moon" : "sun", onSelect: toggleTheme },
+    { label: focus ? "집중 모드 끄기" : "집중 모드", icon: "focus", onSelect: toggleFocus },
+    { separator: true },
+    { label: "내 작품으로", icon: "chevron-left", onSelect: goProjects },
+    { label: FE15.productIntro, onSelect: () => router.push("/intro" as Route) },
+    ...(session.authMode === "beta-token" ? [{ label: "접근 종료", onSelect: () => { session.lock(); goProjects(); } }] : []),
+    ...(session.sessionUser ? [{ label: "로그아웃", onSelect: () => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/projects")) }] : []),
+  ];
 
   return (
-    <div className="studio-root" ref={rootRef} data-theme={theme} data-focus={focus ? "1" : "0"}>
+    <div
+      className="studio-root"
+      data-focus={focus ? "1" : "0"}
+      data-sidebar={sidebarVisible ? (sidebarDocked ? "docked" : "drawer") : "closed"}
+      data-assistant={assistantOpen ? "open" : "closed"}
+    >
       <header className="studio-topbar">
-        <button className="wordmark wordmark-button" onClick={goProjects} title={FE15.myWorks}>
-          <span className="mark">ATL<b>A</b>S</span>
-        </button>
+        <div className="studio-topbar-lead">
+          <button
+            type="button"
+            className="icon-command"
+            data-testid="studio-sidebar-toggle"
+            aria-label={sidebarVisible ? "회차 목록 닫기" : "회차 목록 열기"}
+            title={sidebarVisible ? "회차 목록 닫기" : "회차 목록 열기"}
+            aria-expanded={sidebarVisible}
+            aria-controls="studio-sidebar"
+            onClick={toggleSidebar}
+          >
+            <Icon name="sidebar" />
+          </button>
+          <button type="button" className="wordmark wordmark-button" onClick={goProjects} title={`${FE15.myWorks}으로`} aria-label={`${FE15.myWorks}으로`}>
+            <span className="mark">ATL<b>A</b>S</span>
+          </button>
+        </div>
         <div className="studio-title">
-          <strong>{project.title}</strong>
+          <button type="button" className="studio-project-title" onClick={() => void setPanel("overview")} title="작품 개요 열기">
+            {project.title || "제목 없음"}
+          </button>
           {writingChrome?.hasChapter ? (
             <>
-              <span className="studio-title-sep" aria-hidden="true">›</span>
+              <span className="studio-title-sep" aria-hidden="true">/</span>
               <input
                 className="chapter-title-input"
                 value={writingChrome.title}
                 onChange={(event) => writingChrome.setTitle(event.target.value)}
                 aria-label="회차 제목"
+                placeholder="회차 제목"
                 readOnly={writingChrome.readOnly}
+                size={Math.max(2, Math.min(28, writingChrome.title.length + 1))}
               />
-              <span className={`save-state save-indicator-v2 ${writingChrome.saveState}`}>{writingChrome.saveLabel}</span>
+              <span className={`save-state save-indicator-v2 ${writingChrome.saveState}`} role="status" aria-live="polite">{writingChrome.saveLabel}</span>
             </>
           ) : null}
+          {readOnly && <span className="badge">보기 전용</span>}
         </div>
         <div className="studio-topbar-actions">
           {pending > 0 && (
-            <button className="inbox-badge" onClick={() => setInbox(true)}>
-              {PENDING_INBOX_LABEL} {pending}
+            <button type="button" className="inbox-badge" onClick={() => setInbox(true)} aria-label={`${PENDING_INBOX_LABEL} ${pending}개 확인하기`}>
+              <Icon name="inbox" />
+              <span className="inbox-badge-label">{PENDING_INBOX_LABEL}</span>
+              <b>{pending}</b>
             </button>
           )}
           {revalidation > 0 && (
-            <span className="inbox-badge inbox-badge-warn">재확인 필요 {revalidation}</span>
+            <button type="button" className="inbox-badge inbox-badge-warn" onClick={() => void setPanel("canon")}>재확인 필요 {revalidation}</button>
           )}
-          {!session.meta?.llm && <span className="chip local"><span className="dot" />{FE15.ruleBased}</span>}
-          <ThemeToggle theme={theme} onThemeChange={applyTheme} className="btn btn-sm theme-toggle studio-theme-toggle" />
-          <button className={`btn btn-sm studio-focus-toggle ${focus ? "btn-primary" : "btn-ghost"}`} onClick={toggleFocus}>{focus ? "집중 끄기" : "집중"}</button>
-          <button className="btn btn-sm" aria-expanded={workMenu} onClick={() => setWorkMenu((value) => !value)}>작품 메뉴</button>
+          {!session.meta?.llm && (
+            <span className="chip local" title="AI 키가 연결되지 않아 규칙 기반으로 분석합니다"><span className="dot" />{FE15.ruleBased}</span>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm studio-assistant-toggle"
+            data-testid="studio-side-panel"
+            aria-label={FE15.sidePanel}
+            aria-expanded={assistantOpen}
+            aria-controls="studio-assistant"
+            onClick={toggleAssistant}
+          >
+            <Icon name="panel-right" />
+            <span>{FE15.sidePanel}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-command studio-focus-toggle"
+            aria-pressed={focus}
+            aria-label={focus ? "집중 모드 끄기" : "집중 모드"}
+            title={focus ? "집중 모드 끄기" : "집중 모드: 원고만 보기"}
+            onClick={toggleFocus}
+          >
+            <Icon name="focus" />
+          </button>
+          <ThemeToggle compact theme={theme} onThemeChange={setTheme} className="icon-command studio-theme-toggle" />
+          <Menu items={workMenu} ariaLabel="작품 메뉴" triggerClassName="icon-command" title="작품 메뉴">
+            <Icon name="more" />
+          </Menu>
         </div>
       </header>
 
-      {workMenu && (
-        <div className="studio-popover work-menu" role="menu">
-          <button onClick={() => { setSourcesOpen(true); setWorkMenu(false); }}>{FE15.addNote}</button>
-          <button onClick={() => { setExportOpen(true); setWorkMenu(false); }}>{FE15.submissionPack}</button>
-          <button onClick={() => { setMembersOpen(true); setWorkMenu(false); }}>{FE15.membersSoon}</button>
-          <button onClick={() => { setActivityOpen(true); setWorkMenu(false); }}>{FE15.activity}</button>
-          <button onClick={() => { setTrashOpen(true); setWorkMenu(false); }}>{FE15.trash}</button>
-          <button onClick={() => applyTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "어두운 화면" : "밝은 화면"}</button>
-          <button onClick={() => { toggleFocus(); setWorkMenu(false); }}>{focus ? "집중 끄기" : "집중"}</button>
-          <button onClick={goProjects}>다른 작품</button>
-          <a href="/intro" className="work-menu-link">{FE15.productIntro}</a>
-          {session.authMode === "beta-token" && <button onClick={() => { session.lock(); goProjects(); }}>접근 종료</button>}
-          {session.sessionUser && <button onClick={() => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/projects"))}>로그아웃</button>}
-        </div>
-      )}
-
-      <div className="studio-main">
-        {showDock && <DockLauncher panel={search.panel} onPanel={(next) => setPanel(next)} />}
-        {showDockSheet && search.panel && (
-          <div className="studio-dock-overlay" data-sheet={search.panel === "chapters" ? "chapters" : undefined}>
-            <button type="button" className="studio-dock-scrim" aria-label="곁창 닫기" onClick={() => setPanel(null)} />
-            <Dock
-              project={project}
-              setProject={commitProject}
-              panel={search.panel}
-              onPanel={setPanel}
-              onOverviewDirtyChange={(dirty) => { overviewDirtyRef.current = dirty; }}
-              busy={busy}
-              setBusy={setBusy}
-              flash={flash}
-              readOnly={readOnly}
-              draft={draft}
-              onOpenSources={() => setSourcesOpen(true)}
-              onJumpToCitation={(citation) => {
-                const source = project.sources.find((item) => item.spans.some((span) => span.id === citation.id) || item.id === citation.id);
-                const chapterId = citation.chapterId || source?.manuscriptChapterId || (citation.id && project.manuscripts.some((chapter) => chapter.id === citation.id) ? citation.id : null);
-                if (chapterId) go({ chapterId }, "push");
-                setHighlightExcerpt(citation.text.slice(0, 80));
-                setHighlightHint({ start: citation.start, end: citation.end, chapterId: chapterId || undefined });
-              }}
-              assistSession={assistSession}
-              activeChapterId={requestedChapterId}
-              onSelectChapter={(id) => go({ chapterId: id }, "push")}
-              onAddChapter={() => void addChapter()}
-              onChapterDeleted={(chapterId) => go({ chapterId }, "push")}
-              onOpenInbox={() => setInbox(true)}
-              closeOnChapterSelect={isDesktop === false}
-            />
-          </div>
+      <div className="studio-shell">
+        {sidebarVisible && (
+          <>
+            {!sidebarDocked && <button type="button" className="studio-scrim" aria-label="회차 목록 닫기" onClick={() => setDrawerOpen(false)} />}
+            <div className="studio-sidebar" id="studio-sidebar">
+              <ChapterList
+                project={project}
+                activeId={activeChapterId || ""}
+                readOnly={readOnly}
+                onSelect={selectChapter}
+                onAdd={() => void addChapter()}
+                flash={flash}
+                setProject={commitProject}
+                onOpenInbox={() => setInbox(true)}
+                onDeleted={(chapterId) => go({ chapterId }, "push")}
+                onOpenTrash={() => setTrashOpen(true)}
+              />
+            </div>
+          </>
         )}
-        <div className="studio-body">
-          <div className="manuscript-workspace manuscript-workspace-v2">
+
+        <main className="studio-center">
+          <div className="manuscript-workspace">
             <ManuscriptEditor
               project={project}
               setProject={commitProject}
@@ -449,10 +553,41 @@ export function Studio() {
                 setHighlightHint({ start: issue.start, end: issue.end, chapterId: requestedChapterId || undefined });
               }}
               onAssistSession={setAssistSession}
-              onOpenAssistPanel={() => setPanel("assist")}
+              onOpenAssistPanel={() => void setPanel("assist")}
+              onOpenPanel={(panel) => void setPanel(panel)}
             />
           </div>
-        </div>
+        </main>
+
+        {assistantOpen && assistantPanel && (
+          <>
+            {!isDesktop && <button type="button" className="studio-scrim studio-dock-scrim" aria-label={`${FE15.sidePanel} 닫기`} onClick={() => void setPanel(null)} />}
+            <div className="studio-assistant" id="studio-assistant">
+              <Dock
+                project={project}
+                setProject={commitProject}
+                panel={assistantPanel}
+                onPanel={(panel) => void setPanel(panel)}
+                onOverviewDirtyChange={(dirty) => { overviewDirtyRef.current = dirty; }}
+                busy={busy}
+                setBusy={setBusy}
+                flash={flash}
+                readOnly={readOnly}
+                draft={draft}
+                onOpenSources={() => setSourcesOpen(true)}
+                onJumpToCitation={(citation) => {
+                  const source = project.sources.find((item) => item.spans.some((span) => span.id === citation.id) || item.id === citation.id);
+                  const chapterId = citation.chapterId || source?.manuscriptChapterId || (citation.id && project.manuscripts.some((chapter) => chapter.id === citation.id) ? citation.id : null);
+                  if (chapterId) go({ chapterId }, "push");
+                  setHighlightExcerpt(citation.text.slice(0, 80));
+                  setHighlightHint({ start: citation.start, end: citation.end, chapterId: chapterId || undefined });
+                }}
+                assistSession={assistSession}
+                onOpenInbox={() => setInbox(true)}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {search.inbox && (
@@ -460,7 +595,7 @@ export function Studio() {
           project={project}
           setProject={commitProject}
           flash={flash}
-          presentation={coarsePointer || isDesktop === false ? "deck" : "sheet"}
+          presentation={coarsePointer || !isDesktop ? "deck" : "sheet"}
           onClose={() => setInbox(false)}
         />
       )}
@@ -480,37 +615,37 @@ export function Studio() {
       {membersOpen && <MembersDialog projectId={project.id} flash={flash} onClose={() => setMembersOpen(false)} />}
       {activityOpen && <ActivityDialog projectId={project.id} flash={flash} onClose={() => setActivityOpen(false)} />}
       {trashOpen && (
-        <div className="studio-dialog" role="dialog" aria-labelledby="trash-title">
-          <div className="studio-dialog-card">
-            <div className="content-toolbar">
-              <h2 id="trash-title">{FE15.trash}</h2>
-              <button className="btn btn-sm btn-ghost" onClick={() => setTrashOpen(false)}>닫기</button>
-            </div>
-            {project.manuscripts.filter((chapter) => chapter.deletedAt).length === 0
-              ? <p className="empty-note">삭제한 회차가 없습니다.</p>
-              : project.manuscripts.filter((chapter) => chapter.deletedAt).map((chapter) => (
-                <div className="bible-item" key={chapter.id}>
-                  <div className="t">{chapter.title}</div>
+        <Dialog
+          title={FE15.trash}
+          description="삭제한 회차는 여기에 남습니다. 되돌리면 원래 순서로 돌아갑니다."
+          onClose={() => setTrashOpen(false)}
+        >
+          {trashed.length === 0 ? (
+            <p className="empty-note">휴지통이 비어 있습니다.</p>
+          ) : (
+            <ul className="trash-list">
+              {trashed.map((chapter) => (
+                <li key={chapter.id}>
+                  <div className="trash-item-text">
+                    <strong>{chapter.title}</strong>
+                    <span className="muted">
+                      {(typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0).toLocaleString("ko-KR")}자
+                      {chapter.deletedAt ? ` · ${new Date(chapter.deletedAt).toLocaleDateString("ko-KR")} 삭제` : ""}
+                    </span>
+                  </div>
                   {!readOnly && (
-                    <>
-                    <button className="btn btn-sm" onClick={() => void client.restoreChapter(project.id, chapter.id).then((response) => { setProject(mergeProjectMetadata(project, response.project)); flash("회차를 되돌렸습니다."); }).catch((error) => flash(error.message, true))}>되돌리기</button>
-                    <button className="btn btn-sm btn-ghost" data-testid="permanent-delete-chapter" onClick={() => {
-                      const impact = chapterDeleteImpact(project, chapter.id);
-                      if (!window.confirm(`영구 삭제하면 복구할 수 없습니다. 분석본 ${impact.sourceCount}개, 설정 ${impact.canonCount}개가 영향받습니다. 계속할까요?`)) return;
-                      if (!window.confirm("한 번 더 확인합니다. 이 회차를 영구 삭제할까요?")) return;
-                      void client.deleteChapter(project.id, chapter.id, { permanent: true }).then((response) => {
-                        setProject(mergeProjectMetadata(project, response.project));
-                        flash("회차를 영구 삭제했습니다.");
-                      }).catch((error) => flash(error.message, true));
-                    }}>영구 삭제</button>
-                    </>
+                    <div className="btn-row">
+                      <button type="button" className="btn btn-sm" onClick={() => restoreChapter(chapter.id)}>되돌리기</button>
+                      <button type="button" className="btn btn-sm btn-ghost danger-text" data-testid="permanent-delete-chapter" onClick={() => void deleteChapterForever(chapter)}>영구 삭제</button>
+                    </div>
                   )}
-                </div>
+                </li>
               ))}
-          </div>
-        </div>
+            </ul>
+          )}
+        </Dialog>
       )}
-      {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
+      {toast && <div className={`toast ${toast.err ? "err" : ""}`} role={toast.err ? "alert" : "status"}>{toast.msg}</div>}
     </div>
   );
 }

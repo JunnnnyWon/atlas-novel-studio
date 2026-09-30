@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import { FE15 } from "@/lib/atlas2/studio-copy";
+import { Dialog } from "./Dialog";
 
 const ACTION_LABEL: Record<string, string> = {
   "canon.approve": "설정 확인",
@@ -38,31 +39,30 @@ export function ActivityDialog({
   }, [projectId, flash]);
 
   return (
-    <div className="studio-dialog" role="dialog" aria-labelledby="activity-title" data-testid="activity-dialog">
-      <div className="studio-dialog-card">
-        <div className="content-toolbar">
-          <h2 id="activity-title">{FE15.activity}</h2>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
-        </div>
-        <p className="dock-note">설정 확인과 AI 적용만 남깁니다. 원고 본문은 기록하지 않습니다.</p>
-        {events.length === 0 ? (
-          <p className="empty-note">아직 활동이 없습니다.</p>
-        ) : (
-          <ul className="stage-stack">
-            {events.map((event) => (
-              <li key={event.id} className="bible-item" data-testid="audit-event">
-                <div className="t">{ACTION_LABEL[event.action] || event.action}</div>
-                <div className="s">
-                  {event.actorId} · {new Date(event.createdAt).toLocaleString("ko-KR")}
-                  {event.candidateId ? ` · 설정 ${event.candidateId}` : ""}
-                  {event.chapterId ? ` · 회차 ${event.chapterId}` : ""}
-                  {event.rangeHash ? ` · 범위 ${event.rangeHash.slice(0, 8)}` : ""}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <Dialog
+      title={FE15.activity}
+      description="설정 확인과 AI 제안 적용만 기록합니다. 원고 본문은 남기지 않습니다."
+      testId="activity-dialog"
+      onClose={onClose}
+    >
+      {events.length === 0 ? (
+        <p className="empty-note">아직 기록된 활동이 없습니다.</p>
+      ) : (
+        <ul className="simple-list activity-list">
+          {events.map((event) => (
+            <li key={event.id} data-testid="audit-event">
+              <div className="simple-list-main">
+                <strong>{ACTION_LABEL[event.action] || event.action}</strong>
+                <span className="muted">
+                  {new Date(event.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                  {" · "}
+                  {event.actorId}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }

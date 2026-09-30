@@ -73,7 +73,7 @@ export function genesisFallback(topic: string): GenesisResult {
     title: trimmed.length <= 24 ? trimmed : `${trimmed.slice(0, 22)}…`,
     genre,
     logline: `${trimmed} — 한 인물이 이 상황을 마주하고, 자신의 선택으로 이야기를 밀고 나간다.`,
-    premise: `이 작품은 "${trimmed}"라는 전제에서 출발한다. 초기 설정은 작가가 자료를 넣으면서 canon으로 확정되며, 아래 항목은 시작을 위한 뼈대다.`,
+    premise: `이 작품은 "${trimmed}"라는 전제에서 출발한다. 초기 설정은 작가가 자료를 넣고 확인하면서 설정집에 확정되며, 아래 항목은 시작을 위한 뼈대다.`,
     toneTags: [genre, ...kw.slice(0, 2)].filter(Boolean),
     characters: [
       { name: "주인공", role: "중심 인물", note: `${subject} 상황의 한가운데에서 이야기를 이끈다.` },
@@ -372,14 +372,14 @@ export function contextFallback(
   const canonLines = canonHits.map((h) => `· ${h.canon.statement}`).join("\n");
   const answer =
     (canonHits.length
-      ? `승인된 canon 기준으로 정리하면 다음과 같습니다.\n${canonLines}`
-      : "승인된 canon에는 직접적인 근거가 없고, 아래 자료 근거만 있습니다.") +
+      ? `확인한 설정 기준으로 정리하면 다음과 같습니다.\n${canonLines}`
+      : "확인한 설정에는 직접적인 근거가 없고, 아래 자료 근거만 있습니다.") +
     (spanHits.length ? `\n\n관련 자료 근거 ${spanHits.length}건을 함께 확인하세요.` : "");
   return {
     answer,
     citations,
     uncertainty:
-      canonHits.length === 0 ? "승인된 canon 근거 없음 — 자료 근거만 존재" : undefined,
+      canonHits.length === 0 ? "확인한 설정 근거 없음 — 자료 근거만 있음" : undefined,
   };
 }
 
@@ -462,10 +462,10 @@ export function reviewFallback(
           severity: "critical",
           category: "knowledge",
           title: "인물 지식 상태 충돌",
-          detail: `승인된 canon은 "${canon.statement}"인데, 이 문장은 반대되는 지식 상태(${draftPolarity === "pos" ? "알고 있음" : "모름"})를 서술합니다.`,
+          detail: `확인한 설정은 "${canon.statement}"인데, 이 문장은 반대되는 지식 상태(${draftPolarity === "pos" ? "알고 있음" : "모름"})를 서술합니다.`,
           excerpt: sentence,
           evidence: [canon.id],
-          suggestion: "canon의 지식 상태와 일치시키거나, 지식이 바뀌는 계기를 회차에 명시하세요.",
+          suggestion: "설정집의 지식 상태와 맞추거나, 지식이 바뀌는 계기를 회차에 보여 주세요.",
         });
       }
     }
@@ -484,7 +484,7 @@ export function reviewFallback(
         severity: "info",
         category: "unsupported",
         title: "근거 없는 구체 정보",
-        detail: "이 문장의 구체 정보가 승인된 canon이나 자료 어디에도 나타나지 않습니다. 새 설정이라면 canon으로 등록하세요.",
+        detail: "이 문장의 구체 정보가 확인한 설정이나 자료 어디에도 나타나지 않습니다. 새 설정이라면 설정집에 추가하세요.",
         excerpt: sentence,
         evidence: [],
       });
@@ -507,10 +507,10 @@ export function reviewFallback(
 
   const summary = issues.length
     ? `${issues.length}건의 검수 항목을 찾았습니다 (심각 ${issues.filter((i) => i.severity === "critical").length} · 경고 ${issues.filter((i) => i.severity === "warning").length} · 참고 ${issues.filter((i) => i.severity === "info").length}).`
-    : "이 초안에서 canon 대비 명백한 충돌은 감지되지 않았습니다.";
+    : "이 초안에서 확인한 설정과 명백하게 충돌하는 부분은 찾지 못했습니다.";
   return { issues, summary };
 }
 
 export function fallbackReviewMeta(project: Project): string {
-  return `승인 canon ${project.candidates.filter((c) => c.status === "approved").length}건 기준`;
+  return `확인한 설정 ${project.candidates.filter((c) => c.status === "approved").length}건 기준`;
 }

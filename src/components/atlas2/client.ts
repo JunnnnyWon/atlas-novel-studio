@@ -6,6 +6,7 @@ import type {
   ManuscriptAssistAction,
   ManuscriptAssistResult,
   ManuscriptChapter,
+  ManuscriptRevision,
   Project,
   ProjectSummary,
   RecoveryDraft,
@@ -13,6 +14,7 @@ import type {
   Source,
 } from "@/lib/atlas2/types";
 import { withAtlasClientAuth } from "@/lib/atlas-client-auth";
+import type { RevisionSummary } from "@/lib/atlas2/revision-history";
 import { canUseKeepaliveBody, jsonFetchInit } from "@/lib/atlas2/manuscript-flush";
 import { atlasDeviceId } from "@/lib/atlas2/local-recovery";
 
@@ -284,6 +286,12 @@ export const client = {
 
   getChapter: (id: string, chapterId: string) =>
     jsonFetch<{ chapter: ManuscriptChapter }>(`${BASE}/projects/${id}/manuscripts/${chapterId}`),
+
+  listRevisions: (id: string, chapterId: string) =>
+    jsonFetch<{ revisions: RevisionSummary[] }>(`${BASE}/projects/${id}/manuscripts/${chapterId}/revisions`),
+
+  getRevision: (id: string, chapterId: string, revisionId: string) =>
+    jsonFetch<{ revision: ManuscriptRevision }>(`${BASE}/projects/${id}/manuscripts/${chapterId}/revisions/${revisionId}`),
 
   listChapters: (id: string, cursor?: string | null) =>
     jsonFetch<{ items: ManuscriptChapter[]; nextCursor: string | null }>(`${BASE}/projects/${id}/chapters${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),

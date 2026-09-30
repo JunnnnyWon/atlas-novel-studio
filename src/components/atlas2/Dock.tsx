@@ -5,9 +5,12 @@ import type { Project } from "@/lib/atlas2/types";
 import { BatchImporter } from "./BatchImporter";
 import type { LiveDraft } from "./ManuscriptEditor";
 import { AssistResultPanel, type AssistSession } from "./AssistResultPanel";
-import { ChapterList } from "./ChapterList";
 import { Coord, Head, KindBadge, ProviderTag, fallbackNotice } from "./studio-shared";
 import { client } from "./client";
+import { Icon } from "./Icon";
+import { Dialog } from "./Dialog";
+import { Menu } from "./Menu";
+import { useConfirm } from "./Confirm";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
 import { approvedCanonAt, knowledgeSlice, relationshipSlice } from "@/lib/atlas2/temporal-canon";
@@ -25,17 +28,19 @@ import type { CanonKind, ContextAnswer, ContextCitation, DraftReview, ReviewCate
 import { CANON_KIND_LABEL, REVIEW_CATEGORY_LABEL } from "@/lib/atlas2/types";
 import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
-import { FE15 } from "@/lib/atlas2/studio-copy";
+import { FE15, PENDING_INBOX_LABEL, writerText } from "@/lib/atlas2/studio-copy";
 import { defaultAskScope } from "@/lib/atlas2/ask-scope";
 import { formatAskAnswer, type AskSpan } from "@/lib/atlas2/ask-answer-format";
 import { isOpenReviewIssue } from "@/lib/atlas2/review-issues";
 
-export const DOCK_TABS: { key: DockPanel; label: string; short?: string }[] = [
-  { key: "chapters", label: "회차" },
-  { key: "canon", label: "설정" },
+export type AssistantPanel = Exclude<DockPanel, "chapters">;
+
+/** Tabs of the assistant column. Chapters live in the left sidebar, not here. */
+export const DOCK_TABS: { key: AssistantPanel; label: string; short?: string }[] = [
+  { key: "canon", label: "설정집" },
   { key: "ask", label: "물어보기" },
   { key: "review", label: "설정·연속성 점검", short: "점검" },
-  { key: "overview", label: "개요" },
+  { key: "overview", label: "작품 개요", short: "개요" },
   { key: "assist", label: "다듬기" },
 ];
 
@@ -43,103 +48,39 @@ export function DockTabs({
   panel,
   onPanel,
 }: {
-  panel: DockPanel | null;
+  panel: AssistantPanel;
   onPanel: (panel: DockPanel | null) => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const index = DOCK_TABS.findIndex((tab) => tab.key === panel);
+    const next = DOCK_TABS[(index + (event.key === "ArrowRight" ? 1 : -1) + DOCK_TABS.length) % DOCK_TABS.length];
+    onPanel(next.key);
+    window.requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${next.key}"]`)?.focus());
+  };
   return (
     <div className="dock-chrome">
-      {panel && (
-        <div className="dock-chrome-bar">
-          <button type="button" className="dock-close" onClick={() => onPanel(null)} aria-label="곁창 닫기">
-            닫기
-          </button>
-        </div>
-      )}
-      <div className="dock-tabs" role="tablist" aria-label="곁창 메뉴">
+      <div className="dock-tabs" role="tablist" aria-label="도우미" ref={listRef} onKeyDown={onKeyDown}>
         {DOCK_TABS.map((tab) => (
           <button
             key={tab.key}
+            type="button"
             role="tab"
+            data-tab={tab.key}
             className="dock-tab"
             aria-label={tab.label}
             aria-selected={panel === tab.key}
-            onClick={() => onPanel(panel === tab.key ? null : tab.key)}
+            tabIndex={panel === tab.key ? 0 : -1}
+            onClick={() => onPanel(tab.key)}
           >
             {tab.short || tab.label}
           </button>
         ))}
       </div>
-    </div>
-  );
-}
-
-export function DockLauncher({
-  panel,
-  onPanel,
-}: {
-  panel: DockPanel | null;
-  onPanel: (panel: DockPanel) => void;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && rootRef.current?.contains(target)) return;
-      setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [menuOpen]);
-
-  return (
-    <div
-      ref={rootRef}
-      className="studio-fab"
-      data-open={menuOpen ? "1" : undefined}
-      data-dock={panel ? "1" : undefined}
-    >
-      {menuOpen && (
-        <div className="studio-fab-menu" role="menu" aria-label="곁창 메뉴">
-          {DOCK_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="menuitem"
-              className="studio-fab-item"
-              aria-current={panel === tab.key ? "true" : undefined}
-              onClick={() => {
-                onPanel(tab.key);
-                setMenuOpen(false);
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
-      <button
-        type="button"
-        className="studio-fab-button"
-        data-testid="studio-side-panel"
-        aria-label={FE15.sidePanel}
-        aria-expanded={menuOpen}
-        aria-haspopup="menu"
-        onClick={() => setMenuOpen((value) => !value)}
-      >
-        <span className="studio-fab-icon" aria-hidden="true" />
+      <button type="button" className="icon-command dock-close" onClick={() => onPanel(null)} aria-label={`${FE15.sidePanel} 닫기`} title="닫기 (Esc)">
+        <Icon name="close" />
       </button>
     </div>
   );
@@ -159,16 +100,11 @@ export function Dock({
   onJumpToCitation,
   onOverviewDirtyChange,
   assistSession,
-  activeChapterId,
-  onSelectChapter,
-  onAddChapter,
-  onChapterDeleted,
   onOpenInbox,
-  closeOnChapterSelect,
 }: {
   project: Project;
   setProject: (project: Project) => void;
-  panel: DockPanel;
+  panel: AssistantPanel;
   onPanel: (panel: DockPanel | null) => void;
   busy: string | null;
   setBusy: (value: string | null) => void;
@@ -179,47 +115,145 @@ export function Dock({
   onJumpToCitation?: (citation: ContextCitation) => void;
   onOverviewDirtyChange?: (dirty: boolean) => void;
   assistSession?: AssistSession | null;
-  activeChapterId?: string | null;
-  onSelectChapter?: (chapterId: string) => void;
-  onAddChapter?: () => void;
-  onChapterDeleted?: (chapterId: string | null) => void;
   onOpenInbox?: () => void;
-  closeOnChapterSelect?: boolean;
 }) {
   return (
-    <section className="studio-dock-sheet" aria-label="곁창">
-      <button type="button" className="dock-handle" aria-label="곁창 닫기" onClick={() => onPanel(null)} />
+    <section className="studio-dock-sheet" aria-label={FE15.sidePanel} data-testid="studio-assistant">
+      <button type="button" className="dock-handle" aria-label={`${FE15.sidePanel} 닫기`} onClick={() => onPanel(null)} />
       <DockTabs panel={panel} onPanel={onPanel} />
-      <div className="dock-body" data-panel={panel}>
-        {panel === "chapters" && (
-          <ChapterList
-            project={project}
-            activeId={activeChapterId || ""}
-            readOnly={readOnly}
-            onSelect={(id) => {
-              onSelectChapter?.(id);
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-            onAdd={() => {
-              onAddChapter?.();
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-            flash={flash}
-            setProject={setProject}
-            onOpenInbox={onOpenInbox}
-            onDeleted={(id) => {
-              onChapterDeleted?.(id);
-              if (closeOnChapterSelect) onPanel(null);
-            }}
-          />
-        )}
-        {panel === "canon" && <BiblePanel project={project} setProject={setProject} flash={flash} readOnly={readOnly} onOpenSources={onOpenSources} />}
+      <div className="dock-body" data-panel={panel} role="tabpanel" aria-label={DOCK_TABS.find((tab) => tab.key === panel)?.label}>
+        {panel === "canon" && <BiblePanel project={project} setProject={setProject} flash={flash} readOnly={readOnly} onOpenSources={onOpenSources} onOpenInbox={onOpenInbox} />}
         {panel === "ask" && <AskPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onJumpToCitation={onJumpToCitation} currentChapterId={draft?.chapterId} />}
         {panel === "review" && <ReviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} draft={draft} readOnly={readOnly} onJumpToCitation={onJumpToCitation} />}
-        {panel === "overview" && <OverviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onCloseRequest={() => onPanel(null)} onDirtyChange={onOverviewDirtyChange} />}
+        {panel === "overview" && <OverviewPanel project={project} setProject={setProject} busy={busy} setBusy={setBusy} flash={flash} readOnly={readOnly} onDirtyChange={onOverviewDirtyChange} />}
         {panel === "assist" && <AssistResultPanel session={assistSession || null} />}
       </div>
     </section>
+  );
+}
+
+const SOURCE_KIND_LABEL: Record<string, string> = {
+  paste: "붙여넣기",
+  note: "메모",
+  manuscript: "원고",
+  txt: "TXT",
+  md: "Markdown",
+  docx: "Word",
+  pdf: "PDF",
+  hwpx: "HWPX",
+};
+
+function formatShortDate(timestamp: number) {
+  return new Date(timestamp).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/* ── 설정집 ───────────────────────────────────────────────────────────── */
+
+function AddCanonDialog({
+  project,
+  flash,
+  setProject,
+  onClose,
+}: {
+  project: Project;
+  flash: (message: string, error?: boolean) => void;
+  setProject: (project: Project) => void;
+  onClose: () => void;
+}) {
+  const chapters = visibleChapters(project);
+  const approved = approvedCanonFacts(project.candidates);
+  const [title, setTitle] = useState("");
+  const [statement, setStatement] = useState("");
+  const [kind, setKind] = useState<CanonKind>("character");
+  const [validFrom, setValidFrom] = useState("");
+  const [knownBy, setKnownBy] = useState("");
+  const [supersedes, setSupersedes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const canSave = title.trim().length >= 1 && statement.trim().length >= 2 && !saving;
+
+  const save = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    try {
+      const response = await client.createCanon(project.id, {
+        title: title.trim(),
+        statement: statement.trim(),
+        kind,
+        validFromChapterOrder: validFrom ? Number(validFrom) : undefined,
+        knownByCharacterIds: knownBy.split(",").map((item) => item.trim()).filter(Boolean),
+        supersedesCanonId: supersedes || undefined,
+      });
+      setProject(response.project);
+      flash(`'${title.trim()}' 설정을 설정집에 추가했습니다.`);
+      onClose();
+    } catch (error) {
+      flash((error as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="설정 직접 추가"
+      description="직접 적은 설정은 확인을 거치지 않고 바로 설정집에 들어갑니다."
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="btn" onClick={onClose}>취소</button>
+          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={!canSave}>
+            {saving ? <span className="spinner" /> : null}
+            설정 저장
+          </button>
+        </>
+      )}
+    >
+      <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <div className="grid-2">
+          <div className="field-group">
+            <label className="label" htmlFor="canon-title">이름</label>
+            <input id="canon-title" className="field" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="예: 서윤, 북쪽 등대" aria-label="설정 이름" data-autofocus="" />
+          </div>
+          <div className="field-group">
+            <label className="label" htmlFor="canon-kind">종류</label>
+            <select id="canon-kind" className="field" value={kind} onChange={(event) => setKind(event.target.value as CanonKind)} aria-label="설정 종류">
+              {(Object.entries(CANON_KIND_LABEL) as [CanonKind, string][]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="field-group">
+          <label className="label" htmlFor="canon-statement">설정 문장</label>
+          <textarea id="canon-statement" className="field compact-textarea" value={statement} onChange={(event) => setStatement(event.target.value)} placeholder="예: 서윤은 등대지기의 딸이며 바다를 두려워한다." aria-label="설정 문장" />
+          <span className="field-hint">한 문장에 한 가지 사실만 적으면 점검이 정확해집니다.</span>
+        </div>
+        <details className="advanced-fields">
+          <summary>시점과 관계 <span className="muted">(선택)</span></summary>
+          <div className="form-stack">
+            <div className="field-group">
+              <label className="label" htmlFor="canon-valid-from">언제부터 맞는 설정인가요?</label>
+              <select id="canon-valid-from" className="field" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} aria-label="유효 시작 회차">
+                <option value="">처음부터</option>
+                {chapters.map((chapter) => <option key={chapter.id} value={String(chapter.order)}>{chapter.title}부터</option>)}
+              </select>
+            </div>
+            <div className="field-group">
+              <label className="label" htmlFor="canon-known-by">이 사실을 아는 인물</label>
+              <input id="canon-known-by" className="field" value={knownBy} onChange={(event) => setKnownBy(event.target.value)} placeholder="예: 서윤, 민호" aria-label="아는 인물" />
+              <span className="field-hint">쉼표로 구분합니다. 인물이 모르는 사실을 말하면 점검에서 알려 줍니다.</span>
+            </div>
+            <div className="field-group">
+              <label className="label" htmlFor="canon-supersedes">이 설정으로 바뀌는 이전 설정</label>
+              <select id="canon-supersedes" className="field" value={supersedes} onChange={(event) => setSupersedes(event.target.value)} aria-label="대체 설정">
+                <option value="">없음</option>
+                {approved.map((item) => (
+                  <option key={item.id} value={item.id}>{item.title} · {item.statement.slice(0, 32)}{item.statement.length > 32 ? "…" : ""}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </details>
+      </form>
+    </Dialog>
   );
 }
 
@@ -229,145 +263,214 @@ function BiblePanel({
   flash,
   readOnly,
   onOpenSources,
+  onOpenInbox,
 }: {
   project: Project;
   setProject: (project: Project) => void;
   flash: (message: string, error?: boolean) => void;
   readOnly: boolean;
   onOpenSources: () => void;
+  onOpenInbox?: () => void;
 }) {
+  const confirm = useConfirm();
   const spanIndex = useMemo(() => buildSpanIndex(project.sources), [project.sources]);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | CanonKind>("all");
   const [throughOrder, setThroughOrder] = useState<"all" | number>("all");
-  const [validFrom, setValidFrom] = useState("");
-  const [knownBy, setKnownBy] = useState("");
-  const [supersedes, setSupersedes] = useState("");
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [statement, setStatement] = useState("");
-  const [createKind, setCreateKind] = useState<CanonKind>("setting");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [adding, setAdding] = useState(false);
   const chapters = visibleChapters(project);
-  const approved = throughOrder === "all"
-    ? approvedCanonFacts(project.candidates)
-    : approvedCanonAt(project, throughOrder);
+  const allApproved = approvedCanonFacts(project.candidates);
+  const approved = throughOrder === "all" ? allApproved : approvedCanonAt(project, throughOrder);
   const revalidation = project.candidates.filter((candidate) => candidate.status === "needs_revalidation");
+  const pending = project.candidates.filter((candidate) => candidate.status === "pending").length;
   const groups = searchBibleGroups(groupCanonByTitle(approved), query, kind);
-  const kinds: Array<{ key: "all" | CanonKind; label: string }> = [
-    { key: "all", label: "전체" },
-    ...(["character", "setting", "event", "relationship", "foreshadowing", "knowledge"] as CanonKind[])
-      .map((key) => ({ key, label: key === "setting" ? "세계·장소" : CANON_KIND_LABEL[key] })),
-  ];
+  const kindCounts = approved.reduce<Partial<Record<CanonKind, number>>>((acc, item) => {
+    acc[item.kind] = (acc[item.kind] || 0) + 1;
+    return acc;
+  }, {});
+  const kinds = (["character", "setting", "event", "relationship", "foreshadowing", "knowledge"] as CanonKind[])
+    .filter((key) => kindCounts[key])
+    .map((key) => ({ key, label: key === "setting" ? "세계·장소" : CANON_KIND_LABEL[key], count: kindCounts[key] || 0 }));
 
   const mutate = async (candidateId: string, action: "retire" | "update-approved" | "approve", patch?: { statement?: string }) => {
     try {
       const response = await client.decide(project.id, candidateId, action, patch);
       setProject(response.project);
+      return true;
     } catch (error) {
       flash((error as Error).message, true);
+      return false;
+    }
+  };
+
+  const retire = async (candidate: { id: string; title: string }) => {
+    const ok = await confirm({
+      title: `'${candidate.title}' 설정을 폐기할까요?`,
+      body: "설정집과 점검 기준에서 빠집니다. 원고와 근거 문장은 그대로 남습니다.",
+      confirmLabel: "폐기",
+      danger: true,
+    });
+    if (ok && await mutate(candidate.id, "retire")) flash("설정을 폐기했습니다.");
+  };
+
+  const saveEdit = async (candidateId: string) => {
+    const next = editDraft.trim();
+    if (next.length < 2) return;
+    if (await mutate(candidateId, "update-approved", { statement: next })) {
+      setEditingId(null);
+      flash("설정 문장을 고쳤습니다.");
     }
   };
 
   return (
     <div className="dock-panel">
-      <Head title="설정집" desc="이 회차 기준으로 유효한 설정만 확정 사실로 봅니다. 재확인 대기는 경고이며 확정하지 않습니다." />
-      <button className="btn btn-sm btn-ghost" onClick={onOpenSources}>{FE15.addNote}</button>
+      <Head title="설정집" desc="작가가 확인한 설정만 모입니다. 점검과 물어보기는 이 목록을 기준으로 답합니다." />
       {!readOnly && (
-        <form
-          className="panel panel-v2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void client.createCanon(project.id, {
-              title,
-              statement,
-              kind: createKind,
-              validFromChapterOrder: validFrom.trim() ? Number(validFrom) : undefined,
-              knownByCharacterIds: knownBy.split(",").map((item) => item.trim()).filter(Boolean),
-              supersedesCanonId: supersedes.trim() || undefined,
-            })
-              .then((response) => { setProject(response.project); setTitle(""); setStatement(""); setValidFrom(""); setKnownBy(""); setSupersedes(""); flash("설정을 추가했습니다."); })
-              .catch((error) => flash(error.message, true));
-          }}
-        >
-          <label className="label">직접 설정 추가</label>
-          <input className="field" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="이름" aria-label="설정 이름" />
-          <select className="field" value={createKind} onChange={(event) => setCreateKind(event.target.value as CanonKind)} aria-label="설정 종류">
-            {(Object.entries(CANON_KIND_LABEL) as [CanonKind, string][]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-          <textarea className="field compact-textarea" value={statement} onChange={(event) => setStatement(event.target.value)} placeholder="한 문장 설정" aria-label="설정 문장" />
-          <input className="field" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} placeholder="유효 시작 회차 번호(0=1화)" aria-label="유효 시작 회차" />
-          <input className="field" value={knownBy} onChange={(event) => setKnownBy(event.target.value)} placeholder="아는 인물, 쉼표로 구분" aria-label="아는 인물" />
-          <input className="field" value={supersedes} onChange={(event) => setSupersedes(event.target.value)} placeholder="대체하는 이전 설정 id" aria-label="대체 설정" />
-          <button className="btn btn-sm btn-primary" type="submit" disabled={title.trim().length < 1 || statement.trim().length < 2}>설정 저장</button>
-        </form>
+        <div className="panel-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            설정 추가
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSources}>{FE15.addNote}</button>
+        </div>
       )}
+
+      {pending > 0 && onOpenInbox && (
+        <button type="button" className="callout callout-warn callout-action" onClick={onOpenInbox}>
+          <Icon name="inbox" />
+          <span><b>{PENDING_INBOX_LABEL} {pending}개</b>가 확인을 기다립니다. ‘맞아요’를 누른 후보만 여기에 들어옵니다.</span>
+          <Icon name="chevron-down" className="callout-chevron" />
+        </button>
+      )}
+
       {revalidation.length > 0 && (
-        <section className="panel panel-v2">
-          <h2>재확인 대기</h2>
-          {revalidation.map((candidate) => (
-            <div className="bible-fact" key={candidate.id}>
-              <p>{candidate.title}: {candidate.statement}</p>
-              {!readOnly && <button className="btn btn-sm" onClick={() => void mutate(candidate.id, "approve")}>다시 확인</button>}
-            </div>
-          ))}
+        <section className="callout callout-danger" aria-labelledby="revalidation-heading">
+          <h3 id="revalidation-heading">재확인 필요 {revalidation.length}</h3>
+          <p>근거가 된 원고가 바뀌었습니다. 여전히 맞는 설정인지 확인하세요.</p>
+          <ul className="revalidation-list">
+            {revalidation.map((candidate) => (
+              <li key={candidate.id}>
+                <span><b>{candidate.title}</b> {writerText(candidate.statement)}</span>
+                {!readOnly && <button type="button" className="btn btn-sm" onClick={() => void mutate(candidate.id, "approve")}>여전히 맞아요</button>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
-      {approved.length === 0 ? (
-        <div className="empty-note">아직 확인한 설정이 없습니다.</div>
+
+      {allApproved.length === 0 ? (
+        <div className="panel-empty">
+          <strong>아직 확인한 설정이 없습니다</strong>
+          <p>원고를 쓴 뒤 아래 막대의 <b>{FE15.analyzeChapter}</b>를 누르거나 자료를 넣으면 인물·설정 후보가 모입니다. 후보에 ‘맞아요’를 누르면 여기에 쌓입니다.</p>
+        </div>
       ) : (
-        <div className="stage-stack">
+        <>
           <div className="bible-toolbar">
-            <input className="field" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="이름, 설정 문장 검색" aria-label="설정집 검색" />
-            <select className="field" value={throughOrder === "all" ? "all" : String(throughOrder)} onChange={(event) => setThroughOrder(event.target.value === "all" ? "all" : Number(event.target.value))} aria-label="이 회차 기준">
+            <label className="search-field">
+              <Icon name="search" />
+              <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="이름이나 설정 문장 검색" aria-label="설정집 검색" />
+            </label>
+            <select className="field field-sm" value={throughOrder === "all" ? "all" : String(throughOrder)} onChange={(event) => setThroughOrder(event.target.value === "all" ? "all" : Number(event.target.value))} aria-label="이 회차 기준">
               <option value="all">전체 회차</option>
               {chapters.map((chapter) => (
-                <option key={chapter.id} value={chapter.order}>{chapter.title} 기준</option>
+                <option key={chapter.id} value={chapter.order}>{chapter.title}까지</option>
               ))}
             </select>
-            {typeof throughOrder === "number" && (
-              <p className="dock-note">이 회차 기준 지식 {knowledgeSlice(project, { throughChapterOrder: throughOrder }).length} · 관계 {relationshipSlice(project, throughOrder).length}</p>
-            )}
-            <div className="segmented-control bible-filters" aria-label="설정 종류 필터">{kinds.map((item) => <button key={item.key} aria-pressed={kind === item.key} onClick={() => setKind(item.key)}>{item.label}</button>)}</div>
           </div>
+          {kinds.length > 1 && (
+            <div className="segmented-control bible-filters" aria-label="설정 종류 필터">
+              <button type="button" aria-pressed={kind === "all"} onClick={() => setKind("all")}>전체 <span className="num">{approved.length}</span></button>
+              {kinds.map((item) => (
+                <button key={item.key} type="button" aria-pressed={kind === item.key} onClick={() => setKind(item.key)}>
+                  {item.label} <span className="num">{item.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {typeof throughOrder === "number" && (
+            <p className="dock-note">이 시점까지 인물이 아는 사실 {knowledgeSlice(project, { throughChapterOrder: throughOrder }).length}개 · 관계 {relationshipSlice(project, throughOrder).length}개</p>
+          )}
           {groups.length === 0 ? <div className="empty-note">검색 조건에 맞는 설정이 없습니다.</div> : (
             <div className="bible-masonry">
               {groups.map((group) => (
                 <article className="bible-card" key={group.title}>
-                  <h2>{group.title}</h2>
+                  <header className="bible-card-head">
+                    <h3>{group.title}</h3>
+                    {group.facts.length > 1 && <span className="count">{group.facts.length}</span>}
+                  </header>
                   {group.facts.map((candidate) => (
                     <div className="bible-fact" key={candidate.id}>
-                      <div className="cand-head"><KindBadge kind={candidate.kind} /></div>
-                      <p>{candidate.statement}</p>
+                      <div className="bible-fact-meta">
+                        <KindBadge kind={candidate.kind} />
+                        {candidate.tags.filter((tag) => tag !== CANON_KIND_LABEL[candidate.kind]).length > 0 && (
+                          <div className="tag-list">{candidate.tags.filter((tag) => tag !== CANON_KIND_LABEL[candidate.kind]).map((tag) => <span key={tag}>{tag}</span>)}</div>
+                        )}
+                      </div>
+                      {editingId === candidate.id ? (
+                        <div className="inline-editor">
+                          <textarea
+                            className="field compact-textarea"
+                            value={editDraft}
+                            onChange={(event) => setEditDraft(event.target.value)}
+                            aria-label={`${candidate.title} 설정 문장`}
+                            autoFocus
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") { event.stopPropagation(); setEditingId(null); }
+                              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void saveEdit(candidate.id);
+                            }}
+                          />
+                          <div className="btn-row">
+                            <button type="button" className="btn btn-sm btn-primary" onClick={() => void saveEdit(candidate.id)} disabled={editDraft.trim().length < 2}>저장</button>
+                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditingId(null)}>취소</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="bible-statement">{writerText(candidate.statement)}</p>
+                      )}
                       {candidate.supersedesCanonId && (
                         <p className="dock-note">
                           {project.candidates.find((item) => item.id === candidate.supersedesCanonId)?.title || "이전 설정"}
-                          {" → "}
-                          {candidate.title}
+                          {"을 대신합니다"}
                         </p>
                       )}
-                      {candidate.tags.length > 0 && <div className="tag-list">{candidate.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>}
-                      {candidate.evidence.length > 0 && <button className="text-command" onClick={() => setEvidenceId((value) => value === candidate.id ? null : candidate.id)}>{evidenceId === candidate.id ? "근거 접기" : `출처 ${candidate.evidence.length}개`}</button>}
-                      {evidenceId === candidate.id && <div className="cite-list">{candidate.evidence.map((id) => { const hit = spanIndex.get(id); return hit ? <div className="cite" key={id}><Coord>{sourceRef(spanIndex, id)}</Coord><span className="txt">{hit.span.text}</span></div> : null; })}</div>}
-                      {!readOnly && (
-                        <div className="btn-row">
-                          <button className="btn btn-sm" onClick={() => {
-                            const next = window.prompt("승인 설정 문장", candidate.statement);
-                            if (next && next.trim()) void mutate(candidate.id, "update-approved", { statement: next.trim() });
-                          }}>수정</button>
-                          <button className="btn btn-sm btn-ghost" onClick={() => void mutate(candidate.id, "retire")}>폐기</button>
+                      {evidenceId === candidate.id && (
+                        <div className="cite-list">
+                          {candidate.evidence.map((id) => {
+                            const hit = spanIndex.get(id);
+                            return hit ? <div className="cite" key={id}><Coord>{sourceRef(spanIndex, id)}</Coord><span className="txt">{hit.span.text}</span></div> : null;
+                          })}
                         </div>
                       )}
+                      <div className="bible-fact-actions">
+                        {candidate.evidence.length > 0 && (
+                          <button type="button" className="text-command" aria-expanded={evidenceId === candidate.id} onClick={() => setEvidenceId((value) => value === candidate.id ? null : candidate.id)}>
+                            {evidenceId === candidate.id ? "근거 접기" : `근거 ${candidate.evidence.length}개`}
+                          </button>
+                        )}
+                        {!readOnly && editingId !== candidate.id && (
+                          <>
+                            <button type="button" className="text-command" onClick={() => { setEditingId(candidate.id); setEditDraft(candidate.statement); }}>수정</button>
+                            <button type="button" className="text-command danger" onClick={() => void retire(candidate)}>폐기</button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </article>
               ))}
             </div>
           )}
-        </div>
+        </>
       )}
+      {adding && <AddCanonDialog project={project} flash={flash} setProject={setProject} onClose={() => setAdding(false)} />}
     </div>
   );
 }
+
+/* ── 물어보기 ─────────────────────────────────────────────────────────── */
 
 function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpToCitation, currentChapterId }: {
   project: Project;
@@ -384,6 +487,7 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
   const [parentAnswerId, setParentAnswerId] = useState<string | undefined>();
   const [audience, setAudience] = useState<"writer" | "reader">("writer");
   const [through, setThrough] = useState<"current" | "all" | number>("current");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const chapters = visibleChapters(project);
   const currentOrder = chapters.find((chapter) => chapter.id === currentChapterId)?.order;
   const spanIndex = useMemo(() => buildSpanIndex(withAskRetrievalSources(project).sources), [project]);
@@ -401,7 +505,7 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
   scope.audience = audience;
   if (through === "all") scope.throughChapterOrder = undefined;
   const ask = async () => {
-    if (q.trim().length < 2) return;
+    if (q.trim().length < 2 || busy) return;
     setBusy("근거 찾는 중");
     try {
       const { answer } = await client.ask(project.id, q.trim(), {
@@ -421,104 +525,146 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
     }
   };
   const sortedAnswers = project.answers.slice().sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || right.createdAt - left.createdAt);
+  const asking = busy === "근거 찾는 중";
   return (
     <div className="dock-panel">
-      <Head title="물어보기" desc="범위 안의 원고와 확인한 설정만 근거로 답합니다." />
+      <Head title="물어보기" desc="쓴 원고와 확인한 설정 안에서만 답하고, 어디에 근거했는지 함께 보여 줍니다. 새 설정을 지어내지 않습니다." />
       {readOnly ? (
-        <p className="dock-note">보기 권한에서는 질문할 수 없습니다. 기존 답변만 볼 수 있습니다.</p>
+        <p className="dock-note">보기 권한에서는 질문할 수 없습니다. 이전 답변만 볼 수 있습니다.</p>
       ) : (
-        <div className="panel panel-v2 section-stack">
-          <p className="dock-note"><b>새 설정을 만드는 기능이 아닙니다.</b> 저장한 개요·원고·확인한 설정에서 답과 출처를 찾아줍니다. 인물의 지식, 관계 변화, 설정의 첫 등장, 복선 근거처럼 확인하고 싶은 내용을 질문하세요.</p>
-          <div className="field-group">
-            <label className="label">범위</label>
-            <select className="field" value={through === "current" || through === "all" ? through : String(through)} onChange={(event) => {
+        <form className="ask-composer" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+          <textarea
+            ref={inputRef}
+            className="ask-input"
+            rows={2}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.shiftKey || !shouldSubmitOnEnter(e)) return;
+              e.preventDefault();
+              void ask();
+            }}
+            placeholder="예: 서윤은 지금까지 등대의 비밀을 알고 있어?"
+            aria-label="질문"
+          />
+          <div className="ask-composer-foot">
+            <select className="field field-sm" value={through === "current" || through === "all" ? through : String(through)} onChange={(event) => {
               const value = event.target.value;
               setThrough(value === "current" || value === "all" ? value : Number(value));
-            }} aria-label="질문 범위">
-              <option value="current">현재 회차까지</option>
-              <option value="all">전체</option>
+            }} aria-label="질문 범위" title="어느 회차까지의 원고를 근거로 쓸지 고릅니다">
+              <option value="current">지금 회차까지</option>
+              <option value="all">전체 회차</option>
               {chapters.map((chapter) => (
                 <option key={chapter.id} value={chapter.order}>{chapter.title}까지</option>
               ))}
             </select>
-            <select className="field" value={audience} onChange={(event) => setAudience(event.target.value as "writer" | "reader")} aria-label="답변 대상">
-              <option value="writer">작가 비공개</option>
-              <option value="reader">독자 공개</option>
+            <select className="field field-sm" value={audience} onChange={(event) => setAudience(event.target.value as "writer" | "reader")} aria-label="답변 대상" title="독자 시점은 '공개' 상태인 회차만 근거로 씁니다">
+              <option value="writer">작가 시점</option>
+              <option value="reader">독자 시점(공개 회차만)</option>
             </select>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={!!busy || q.trim().length < 2}>
+              {asking ? <span className="spinner" /> : null}
+              물어보기
+            </button>
           </div>
-          <div className="stage-stack" aria-label="질문 예시">
-            <span className="eyebrow">이렇게 물어보세요</span>
-            {askExamples.map((example) => (
-              <button key={example} type="button" className="text-command" onClick={() => setQ(example)} disabled={!!busy}>{example}</button>
-            ))}
-          </div>
-          <div className="starter starter-flat">
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => shouldSubmitOnEnter(e) && void ask()} placeholder="예: 이 설정이 처음 나온 근거를 보여줘" aria-label="질문" />
-            <button className="btn btn-primary" onClick={() => void ask()} disabled={!!busy || q.trim().length < 2}>{busy ? <span className="spinner" /> : "물어보기"}</button>
-          </div>
-        </div>
+        </form>
       )}
       {sortedAnswers.length === 0 ? (
-        <div className="empty-note">위 예시를 누르거나 작품에서 확인하고 싶은 내용을 직접 물어보세요.</div>
+        !readOnly && (
+          <div className="ask-examples" aria-label="질문 예시">
+            <span className="label">이렇게 물어보세요</span>
+            {askExamples.map((example) => (
+              <button key={example} type="button" className="example-chip" onClick={() => { setQ(example); inputRef.current?.focus(); }} disabled={!!busy}>{example}</button>
+            ))}
+          </div>
+        )
       ) : (
-        sortedAnswers.map((a) => (
-          <AnswerCard
-            key={a.id}
-            a={a}
-            spanIndex={spanIndex}
-            onJumpToCitation={onJumpToCitation}
-            onFollowUp={() => { setQ(a.question); setThreadId(a.threadId); setParentAnswerId(a.id); }}
-            onPin={() => void client.pinAnswer(project.id, a.id, !a.pinned).then((response) => {
-              setProject({ ...project, answers: project.answers.map((item) => item.id === a.id ? response.answer : item) });
-            })}
-            onSaveCanon={() => void client.createCanon(project.id, { title: a.question.slice(0, 40), statement: a.answer.slice(0, 220) }).then((response) => setProject(response.project))}
-          />
-        ))
+        <div className="answer-list">
+          {sortedAnswers.map((a) => (
+            <AnswerCard
+              key={a.id}
+              a={a}
+              spanIndex={spanIndex}
+              readOnly={readOnly}
+              onJumpToCitation={onJumpToCitation}
+              onFollowUp={() => { setQ(a.question); setThreadId(a.threadId); setParentAnswerId(a.id); inputRef.current?.focus(); }}
+              onCopy={() => void navigator.clipboard.writeText(writerText(a.answer)).then(() => flash("답변을 복사했습니다."))}
+              onPin={() => void client.pinAnswer(project.id, a.id, !a.pinned).then((response) => {
+                setProject({ ...project, answers: project.answers.map((item) => item.id === a.id ? response.answer : item) });
+              }).catch((error) => flash((error as Error).message, true))}
+              onSaveCanon={() => void client.createCanon(project.id, { title: a.question.slice(0, 40), statement: writerText(a.answer).slice(0, 220) })
+                .then((response) => { setProject(response.project); flash("답변을 설정집에 저장했습니다."); })
+                .catch((error) => flash((error as Error).message, true))}
+            />
+          ))}
+        </div>
       )}
     </div>
   );
 }
 
-function AnswerCard({ a, spanIndex, onJumpToCitation, onFollowUp, onPin, onSaveCanon }: {
+function AnswerCard({ a, spanIndex, readOnly, onJumpToCitation, onFollowUp, onCopy, onPin, onSaveCanon }: {
   a: ContextAnswer;
   spanIndex: ReturnType<typeof buildSpanIndex>;
+  readOnly: boolean;
   onJumpToCitation?: (citation: ContextCitation) => void;
   onFollowUp?: () => void;
+  onCopy?: () => void;
   onPin?: () => void;
   onSaveCanon?: () => void;
 }) {
+  const [citesOpen, setCitesOpen] = useState(false);
   return (
-    <div className="panel panel-v2">
-      <div className="panel-title panel-title-v2">
-        <h2 className="answer-title">{a.question}</h2>
+    <article className={`answer-card ${a.pinned ? "pinned" : ""}`}>
+      <header className="answer-card-head">
+        <h3 className="answer-title">{a.question}</h3>
         <ProviderTag fallback={a.fallback} />
-      </div>
+      </header>
       <div className="answer-flags">
-        <span className={`badge ${a.grounded === false ? "badge-warn" : ""}`}>{a.grounded === false ? "근거 없음" : "근거 있음"}</span>
-        {a.stale && <span className="badge">이전 근거</span>}
-        {a.pinned && <span className="badge">고정</span>}
+        <span className={`badge ${a.grounded === false ? "badge-warn" : "badge-accent"}`}>{a.grounded === false ? "근거를 찾지 못함" : "근거 있음"}</span>
+        {a.stale && <span className="badge">원고가 바뀌기 전 답변</span>}
+        {a.pinned && <span className="badge">고정됨</span>}
       </div>
-      <div className="answer"><AskAnswerBody text={a.answer} /></div>
-      {a.uncertainty && <div className="uncertain">참고 · {a.uncertainty}</div>}
+      <div className="answer"><AskAnswerBody text={writerText(a.answer)} /></div>
+      {a.uncertainty && <p className="uncertain">{writerText(a.uncertainty)}</p>}
       {a.citations.length > 0 && (
-        <div className="cite-list">
-          {a.citations.map((c, i) => (
-            <button type="button" className="cite cite-jump" key={i} onClick={() => onJumpToCitation?.(c)}>
-              <Coord>{c.kind === "canon" ? "설정" : c.id === "overview" ? "개요" : sourceRef(spanIndex, c.id)}</Coord>
-              <span className="txt">{c.text}</span>
-            </button>
-          ))}
+        <div className="answer-cites">
+          <button type="button" className="text-command" aria-expanded={citesOpen} onClick={() => setCitesOpen((value) => !value)}>
+            {citesOpen ? "근거 접기" : `근거 ${a.citations.length}개 보기`}
+          </button>
+          {citesOpen && (
+            <div className="cite-list">
+              {a.citations.map((c, i) => (
+                <button type="button" className="cite cite-jump" key={i} onClick={() => onJumpToCitation?.(c)} title="원고에서 이 위치 보기">
+                  <Coord>{c.kind === "canon" ? "설정" : c.id === "overview" ? "개요" : sourceRef(spanIndex, c.id)}</Coord>
+                  <span className="txt">{c.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
-      <div className="btn-row">
-        <button className="btn btn-sm" onClick={onFollowUp}>다시 묻기</button>
-        <button className="btn btn-sm" onClick={() => void navigator.clipboard.writeText(a.answer)}>복사</button>
-        <button className="btn btn-sm" onClick={onPin}>{a.pinned ? "고정 해제" : "고정"}</button>
-        <button className="btn btn-sm" onClick={onSaveCanon}>설정 후보로 저장</button>
-      </div>
-    </div>
+      <footer className="answer-actions">
+        {!readOnly && <button type="button" className="btn btn-sm btn-ghost" onClick={onFollowUp}>이어서 묻기</button>}
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onCopy}>복사</button>
+        {!readOnly && (
+          <Menu
+            ariaLabel="답변 더보기"
+            triggerClassName="icon-command"
+            items={[
+              { label: a.pinned ? "고정 해제" : "맨 위에 고정", onSelect: () => onPin?.() },
+              { label: "설정집에 저장", onSelect: () => onSaveCanon?.() },
+            ]}
+          >
+            <Icon name="more" />
+          </Menu>
+        )}
+      </footer>
+    </article>
   );
 }
+
+/* ── 점검 ────────────────────────────────────────────────────────────── */
 
 function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnly, onJumpToCitation }: {
   project: Project;
@@ -530,6 +676,7 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
   readOnly: boolean;
   onJumpToCitation?: (citation: ContextCitation) => void;
 }) {
+  const confirm = useConfirm();
   const [label, setLabel] = useState(draft?.title || "");
   const [text, setText] = useState(draft?.content || "");
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -548,7 +695,7 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
     setBusy("초안 점검 중");
     try {
       const response = await client.startReviewJob(project.id, {
-        chapterId: draft?.chapterId,
+        chapterId: pasteOpen ? undefined : draft?.chapterId,
         draftLabel: label.trim() || draft?.title || "초안",
         draft: text.trim(),
       });
@@ -559,7 +706,7 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
       }
       const coverage = response.job.coverage;
       if (response.job.status === "completed") {
-        flash(`점검 ${coverage.reviewedCharacters.toLocaleString("ko-KR")} / ${coverage.totalCharacters.toLocaleString("ko-KR")}자`);
+        flash(`점검을 마쳤습니다. ${coverage.reviewedCharacters.toLocaleString("ko-KR")}자를 확인했습니다.`);
       } else {
         flash(`점검이 일부만 끝났습니다. ${coverage.reviewedCharacters.toLocaleString("ko-KR")} / ${coverage.totalCharacters.toLocaleString("ko-KR")}자`, true);
       }
@@ -570,65 +717,88 @@ function ReviewPanel({ project, setProject, busy, setBusy, flash, draft, readOnl
     }
   };
 
+  const removeReview = async (review: DraftReview) => {
+    const ok = await confirm({
+      title: "이 점검 결과를 지울까요?",
+      body: `'${review.draftLabel}' 점검 결과와 남은 의견이 목록에서 사라집니다. 원고는 바뀌지 않습니다.`,
+      confirmLabel: "지우기",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await client.deleteReview(project.id, review.id);
+      setProject({ ...project, reviews: project.reviews.filter((item) => item.id !== review.id) });
+    } catch (error) {
+      flash((error as Error).message, true);
+    }
+  };
+
+  const reviewing = busy === "초안 점검 중";
   return (
     <div className="dock-panel">
-      <Head title={FE15.reviewContinuity} desc="지금 회차를 설정과 대조해 앞뒤를 봅니다. 문장 수정은 원고 선택 메뉴에서 고릅니다." />
+      <Head title={FE15.reviewContinuity} desc="확인한 설정과 앞 회차를 기준으로 이 회차의 앞뒤가 맞는지 살핍니다. 맞춤법 검사는 하지 않습니다." />
       {readOnly ? (
-        <p className="dock-note">보기 권한에서는 점검을 실행할 수 없습니다. 기존 결과만 볼 수 있습니다.</p>
+        <p className="dock-note">보기 권한에서는 점검을 실행할 수 없습니다. 이전 결과만 볼 수 있습니다.</p>
       ) : (
-        <div className="panel panel-v2">
-          <p className="dock-note">점검 결과가 0건이면 설정과 앞뒤가 명백하게 충돌하지 않았다는 뜻입니다. 윤문, 대사 다듬기, 몰입감 살리기는 원고에서 원하는 문장이나 문단을 선택해 실행하세요.</p>
-          <p className="dock-note">{draft?.title ? `${draft.title} 원고를 점검합니다.` : "점검할 회차가 없습니다."}</p>
-          <button className="btn btn-primary" onClick={() => void run()} disabled={!!busy || text.trim().length < 10}>
-            {busy ? <span className="spinner" /> : "이 회차 점검하기"}
-          </button>
-          <button className="text-command" onClick={() => setPasteOpen((value) => !value)}>{pasteOpen ? "다른 초안 접기" : "다른 초안 붙여넣기"}</button>
-          {pasteOpen && (
-            <>
-              <label className="label">초안 이름 (선택)</label>
-              <input className="field" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="예: 12화 초안" />
-              <label className="label field-label-spaced">초안 원고</label>
-              <textarea className="field review-editor" value={text} onChange={(e) => setText(e.target.value)} placeholder="점검할 초안을 붙여넣으세요." />
-            </>
+        <section className="review-run">
+          {pasteOpen ? (
+            <div className="form-stack">
+              <div className="field-group">
+                <label className="label" htmlFor="review-draft-label">초안 이름 <span className="muted">(선택)</span></label>
+                <input id="review-draft-label" className="field" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="예: 12화 초안" />
+              </div>
+              <div className="field-group">
+                <label className="label" htmlFor="review-draft-text">점검할 초안</label>
+                <textarea id="review-draft-text" className="field review-editor" value={text} onChange={(e) => setText(e.target.value)} placeholder="원고에 넣기 전 초안을 붙여넣으세요." />
+              </div>
+            </div>
+          ) : (
+            <p className="review-target">
+              {draft?.title ? <><strong>{draft.title}</strong> <span className="muted num">{draft.content.length.toLocaleString("ko-KR")}자</span></> : "점검할 회차가 없습니다."}
+            </p>
           )}
-        </div>
+          <div className="btn-row">
+            <button type="button" className="btn btn-primary" onClick={() => void run()} disabled={!!busy || text.trim().length < 10}>
+              {reviewing ? <span className="spinner" /> : null}
+              {pasteOpen ? "초안 점검하기" : "이 회차 점검하기"}
+            </button>
+            <button type="button" className="text-command" onClick={() => setPasteOpen((value) => !value)}>{pasteOpen ? "지금 회차로 돌아가기" : "다른 초안 붙여넣기"}</button>
+          </div>
+        </section>
       )}
       {job && (
-        <div className="panel panel-v2 review-coverage" data-testid="review-coverage">
-          <p>
-            {job.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {job.coverage.totalCharacters.toLocaleString("ko-KR")}자
-            {job.status === "completed" ? "" : " · 일부 구간 실패"}
-          </p>
-          <p>사용 승인 설정 {coverageMeta.approved} · 재확인 제외 {coverageMeta.revalidation}</p>
-          {job.coverage.failedRanges.length > 0 && (
-            <p className="uncertain">실패한 구간 {job.coverage.failedRanges.length}곳</p>
-          )}
+        <div className="review-coverage" data-testid="review-coverage" role="status">
+          <strong className="num">{job.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {job.coverage.totalCharacters.toLocaleString("ko-KR")}자 확인</strong>
+          <span>확인한 설정 {coverageMeta.approved}개 기준{coverageMeta.revalidation ? ` · 재확인 필요 ${coverageMeta.revalidation}개 제외` : ""}</span>
+          {job.status !== "completed" && <span className="danger-text">일부 구간 실패{job.coverage.failedRanges.length ? ` ${job.coverage.failedRanges.length}곳` : ""}</span>}
         </div>
       )}
-      {project.reviews.map((r) => (
-        <ReviewCard
-          key={r.id}
-          r={r}
-          readOnly={readOnly}
-          onJump={onJumpToCitation}
-          onDismissIssue={(issueId) => {
-            void client.patchReviewIssue(project.id, { reviewId: r.id, issueId, resolution: "ignored" })
-              .then(() => setProject({
-                ...project,
-                reviews: project.reviews.map((item) => item.id === r.id
-                  ? { ...item, issues: item.issues.map((issue) => issue.id === issueId ? { ...issue, resolution: "ignored" as const } : issue) }
-                  : item),
-              }))
-              .catch((error) => flash((error as Error).message, true));
-          }}
-          onRemove={() => {
-            if (!window.confirm("이 점검 결과를 지울까요?")) return;
-            void client.deleteReview(project.id, r.id)
-              .then(() => setProject({ ...project, reviews: project.reviews.filter((item) => item.id !== r.id) }))
-              .catch((error) => flash((error as Error).message, true));
-          }}
-        />
-      ))}
+      {project.reviews.length === 0 && !job ? (
+        <div className="panel-empty">
+          <strong>아직 점검 결과가 없습니다</strong>
+          <p>점검 의견이 하나도 없다면 확인한 설정과 뚜렷하게 부딪히는 곳이 없다는 뜻입니다. 문장 다듬기는 원고에서 문장을 선택해 실행합니다.</p>
+        </div>
+      ) : (
+        project.reviews.map((r) => (
+          <ReviewCard
+            key={r.id}
+            r={r}
+            readOnly={readOnly}
+            onJump={onJumpToCitation}
+            onDismissIssue={(issueId) => {
+              void client.patchReviewIssue(project.id, { reviewId: r.id, issueId, resolution: "ignored" })
+                .then(() => setProject({
+                  ...project,
+                  reviews: project.reviews.map((item) => item.id === r.id
+                    ? { ...item, issues: item.issues.map((issue) => issue.id === issueId ? { ...issue, resolution: "ignored" as const } : issue) }
+                    : item),
+                }))
+                .catch((error) => flash((error as Error).message, true));
+            }}
+            onRemove={() => void removeReview(r)}
+          />
+        ))
+      )}
     </div>
   );
 }
@@ -652,7 +822,7 @@ function AskAnswerBody({ text }: { text: string }) {
   return (
     <>
       {blocks.map((block, index) => {
-        if (block.type === "heading") return <h3 key={index}>{block.text}</h3>;
+        if (block.type === "heading") return <h4 key={index}>{block.text}</h4>;
         if (block.type === "list") {
           return (
             <ul key={index}>
@@ -668,6 +838,8 @@ function AskAnswerBody({ text }: { text: string }) {
   );
 }
 
+const SEVERITY_LABEL = { critical: "꼭 확인", warning: "주의", info: "참고" } as const;
+
 function ReviewCard({
   r,
   readOnly,
@@ -682,79 +854,90 @@ function ReviewCard({
   onRemove: () => void;
 }) {
   const [issueFilter, setIssueFilter] = useState<"all" | ReviewCategory>("all");
-  const openIssues = r.issues
-    .filter(isOpenReviewIssue)
-    .filter((issue) => issueFilter === "all" || issue.category === issueFilter);
+  const open = r.issues.filter(isOpenReviewIssue);
+  const categoryCounts = open.reduce<Partial<Record<ReviewCategory, number>>>((acc, issue) => {
+    acc[issue.category] = (acc[issue.category] || 0) + 1;
+    return acc;
+  }, {});
+  const categories = (Object.keys(REVIEW_CATEGORY_LABEL) as ReviewCategory[]).filter((category) => categoryCounts[category]);
+  const shown = open.filter((issue) => issueFilter === "all" || issue.category === issueFilter);
   return (
-    <div className="panel panel-v2">
-      <div className="panel-title panel-title-v2">
-        <h2>{r.draftLabel} · 점검 결과</h2>
+    <article className="review-card">
+      <header className="review-card-head">
+        <div>
+          <h3>{r.draftLabel}</h3>
+          <span className="muted">{formatShortDate(r.createdAt)} · 의견 {open.length}개</span>
+        </div>
         <ProviderTag fallback={r.fallback} />
-      </div>
-      <div className="issue-filter-bar">
-        <div className="segmented-control" aria-label="점검 필터">
-          <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체</button>
-          {(["continuity", "knowledge", "style", "unsupported", "relationship"] as const).map((category) => (
-            <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
-              {category === "continuity" ? "연속" : category === "knowledge" ? "지식" : category === "style" ? "문체" : category === "unsupported" ? "근거" : "관계"}
-            </button>
-          ))}
-        </div>
-      </div>
-      {r.coverage && (
-        <p className="dock-note">
-          {r.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {r.coverage.totalCharacters.toLocaleString("ko-KR")}자
-          {r.coverage.reviewedCharacters !== r.coverage.totalCharacters ? " · 전체 회차 점검은 끝나지 않았습니다" : ""}
-        </p>
+      </header>
+      {r.summary && <p className="review-summary">{writerText(r.summary)}</p>}
+      {r.coverage && r.coverage.reviewedCharacters !== r.coverage.totalCharacters && (
+        <p className="uncertain">{r.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {r.coverage.totalCharacters.toLocaleString("ko-KR")}자만 확인했습니다. 나머지 구간은 다시 점검하세요.</p>
       )}
-      <p className="cand-statement">{r.summary}</p>
-      {openIssues.map((i) => (
-        <div className="cand" key={i.id}>
-          <div className="cand-head">
-            <span className={`sev ${i.severity}`}><span className="tick" />{i.severity === "critical" ? "꼭 확인" : i.severity === "warning" ? "주의" : "참고"}</span>
-            <span className="badge">{REVIEW_CATEGORY_LABEL[i.category]}</span>
-            <span className="cand-title">{i.title}</span>
+      {categories.length > 1 && (
+        <div className="issue-filter-bar">
+          <div className="segmented-control" aria-label="점검 필터">
+            <button type="button" aria-pressed={issueFilter === "all"} onClick={() => setIssueFilter("all")}>전체 <span className="num">{open.length}</span></button>
+            {categories.map((category) => (
+              <button key={category} type="button" aria-pressed={issueFilter === category} onClick={() => setIssueFilter(category)}>
+                {REVIEW_CATEGORY_LABEL[category]} <span className="num">{categoryCounts[category]}</span>
+              </button>
+            ))}
           </div>
-          <div className="cand-statement">{i.detail}</div>
-          {i.excerpt && (
-            <button type="button" className="review-excerpt cite-jump" onClick={() => onJump?.({
-              ref: i.excerpt as string,
-              kind: "source",
-              id: r.chapterId || "",
-              text: i.excerpt as string,
-              chapterId: r.chapterId || i.chapterId,
-              start: i.start,
-              end: i.end,
-            })}>
-              {i.excerpt}
-            </button>
-          )}
-          {i.suggestion && <div className="s suggestion-text">→ {i.suggestion}</div>}
-          {!readOnly && (
-            <div className="btn-row">
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onDismissIssue(i.id)}>삭제</button>
-            </div>
-          )}
-        </div>
-      ))}
-      {openIssues.length === 0 && <p className="dock-note">남은 점검 항목이 없습니다.</p>}
-      {!readOnly && (
-        <div className="btn-row">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onRemove}>이 결과 지우기</button>
         </div>
       )}
-    </div>
+      {shown.length > 0 && (
+        <ul className="review-issues">
+          {shown.map((i) => (
+            <li className={`review-issue sev-${i.severity}`} key={i.id}>
+              <div className="review-issue-head">
+                <span className={`sev ${i.severity}`}><span className="tick" />{SEVERITY_LABEL[i.severity] || "참고"}</span>
+                <span className="badge">{REVIEW_CATEGORY_LABEL[i.category]}</span>
+              </div>
+              <strong className="review-issue-title">{writerText(i.title)}</strong>
+              <p className="review-issue-detail">{writerText(i.detail)}</p>
+              {i.excerpt && (
+                <button type="button" className="review-excerpt cite-jump" title="원고에서 이 문장 보기" onClick={() => onJump?.({
+                  ref: i.excerpt as string,
+                  kind: "source",
+                  id: r.chapterId || "",
+                  text: i.excerpt as string,
+                  chapterId: r.chapterId || i.chapterId,
+                  start: i.start,
+                  end: i.end,
+                })}>
+                  {i.excerpt}
+                </button>
+              )}
+              {i.suggestion && <p className="review-suggestion"><b>제안</b> {writerText(i.suggestion)}</p>}
+              {!readOnly && (
+                <div className="review-issue-actions">
+                  <button type="button" className="text-command" onClick={() => onDismissIssue(i.id)}>이 의견 숨기기</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {open.length === 0 && <p className="dock-note">남은 점검 의견이 없습니다.</p>}
+      {!readOnly && (
+        <footer className="review-card-foot">
+          <button type="button" className="text-command danger" onClick={onRemove}>이 결과 지우기</button>
+        </footer>
+      )}
+    </article>
   );
 }
 
-function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, onCloseRequest, onDirtyChange }: {
+/* ── 작품 개요 ────────────────────────────────────────────────────────── */
+
+function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, onDirtyChange }: {
   project: Project;
   setProject: (project: Project) => void;
   busy: string | null;
   setBusy: (value: string | null) => void;
   flash: (message: string, error?: boolean) => void;
   readOnly: boolean;
-  onCloseRequest?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const initial = project.creationMode === "manuscript" && project.overviewStatus === "suggested" && project.overviewSuggestion
@@ -783,13 +966,25 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
   const dirty = currentSnapshot !== savedSnapshot;
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
-  const requestClose = () => {
-    onCloseRequest?.();
-  };
   const staleSuggestion = Boolean(project.overviewSuggestion?.sourceChapters.some((source) => {
     const chapter = project.manuscripts.find((candidate) => candidate.id === source.chapterId);
     return !chapter || chapter.version !== source.version;
   }));
+
+  const applyValues = (source: Pick<Project, "title" | "genre" | "logline" | "premise" | "toneTags" | "characters" | "episodeSeeds">) => {
+    setTitle(source.title);
+    setGenre(source.genre);
+    setLogline(source.logline);
+    setPremise(source.premise);
+    setToneTags(source.toneTags.join(", "));
+    setCharacters(source.characters);
+    setEpisodeSeeds(source.episodeSeeds);
+  };
+
+  const resetToSaved = () => {
+    applyValues(project);
+    setStyleGuideText((project.styleGuide || []).join("\n"));
+  };
 
   const retry = async () => {
     setBusy("개요 제안받는 중");
@@ -798,19 +993,11 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
       const response = await client.suggestOverview(project.id);
       setProject(response.project);
       const suggestion = response.project.overviewSuggestion;
-      if (suggestion) {
-        setTitle(suggestion.title);
-        setGenre(suggestion.genre);
-        setLogline(suggestion.logline);
-        setPremise(suggestion.premise);
-        setToneTags(suggestion.toneTags.join(", "));
-        setCharacters(suggestion.characters);
-        setEpisodeSeeds(suggestion.episodeSeeds);
-      }
+      if (suggestion) applyValues(suggestion);
       if (response.retryable) {
         flash(response.error || "원고가 조금 더 쌓이면 개요를 제안할 수 있습니다.");
       } else {
-        flash("원고에서 개요 제안을 만들었습니다. 확인 후 저장하세요.");
+        flash("원고에서 개요 제안을 만들었습니다. 확인한 뒤 저장하세요.");
       }
     } catch (error) {
       setProject({ ...project, overviewStatus: "failed", overviewSuggestion: undefined });
@@ -839,87 +1026,165 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
     }
   };
 
+  const statusLabel = project.overviewStatus === "generating"
+    ? "원고에서 개요를 제안하는 중"
+    : project.overviewStatus === "suggested"
+      ? "개요 제안이 도착했습니다. 확인한 뒤 저장하세요."
+      : isOverviewWritten(project)
+        ? "작가가 저장한 개요입니다."
+        : project.overviewStatus === "failed"
+          ? "개요 제안을 만들지 못했습니다."
+          : "아직 원고 개요가 없습니다.";
+  const canSave = Boolean(title.trim() && logline.trim() && premise.trim());
+
   return (
-    <div className="dock-panel">
-      <Head title="작품 개요" desc="원고에서 확인되는 작품 방향을 정리합니다." />
-      {dirty && <p className="inline-warning" data-testid="overview-dirty">저장하지 않은 개요가 있습니다.</p>}
-      <button type="button" className="btn btn-sm btn-ghost" onClick={requestClose}>개요 닫기</button>
+    <div className="dock-panel overview-panel">
+      <Head title="작품 개요" desc="원고에서 확인되는 작품의 방향입니다. 투고 자료와 AI 도움의 기준이 됩니다." />
       {project.creationMode === "manuscript" && (
-        <div className={`overview-status ${project.overviewStatus || "empty"}`} role="status">
-          <div>
-            <strong>{project.overviewStatus === "generating" ? "원고에서 개요를 제안하는 중" : project.overviewStatus === "suggested" ? "개요 제안이 도착했습니다" : isOverviewWritten(project) ? "작가가 저장한 개요" : project.overviewStatus === "failed" ? "개요 제안을 만들지 못했습니다" : "아직 원고 개요가 없습니다"}</strong>
-          </div>
-          {!readOnly && project.overviewStatus !== "generating" && <button className="btn btn-sm" onClick={() => void retry()} disabled={!!busy}>{project.overviewStatus === "empty" ? "개요 제안받기" : "다시 제안받기"}</button>}
+        <div className={`overview-status ${project.overviewStatus === "generating" || project.overviewStatus === "suggested" ? project.overviewStatus : isOverviewWritten(project) ? "ready" : project.overviewStatus || "empty"}`} role="status">
+          {project.overviewStatus === "generating" && <span className="spinner" />}
+          <span>{statusLabel}</span>
+          {!readOnly && project.overviewStatus !== "generating" && (
+            <button type="button" className="btn btn-sm" onClick={() => void retry()} disabled={!!busy}>
+              <Icon name="sparkle" />
+              {project.overviewStatus === "empty" ? "개요 제안받기" : "다시 제안받기"}
+            </button>
+          )}
         </div>
       )}
-      {staleSuggestion && <div className="inline-warning">이 제안 이후 원고가 수정되었습니다.</div>}
+      {staleSuggestion && <div className="inline-warning">이 제안 뒤에 원고가 수정되었습니다. 다시 제안받으면 최신 원고를 반영합니다.</div>}
+
       {titleCandidates.length > 1 && (
-        <section className="panel section-stack panel-v2" aria-label="웹소설 제목 후보">
-          <div className="panel-title panel-title-v2"><h2>웹소설 제목 후보</h2><span className="conf">{titleCandidates.length}개</span></div>
-          <p className="dock-note">장르, 주인공 역할, 도입부의 갈등과 관계 훅을 서로 다른 각도로 잡은 후보입니다. 마음에 드는 제목을 누르면 아래 제목 칸에 반영됩니다.</p>
-          <div className="stage-stack">
+        <section className="form-section" aria-label="웹소설 제목 후보">
+          <header className="form-section-head">
+            <h3>제목 후보 <span className="count">{titleCandidates.length}</span></h3>
+          </header>
+          <p className="dock-note">장르·주인공 역할·도입부 갈등을 서로 다른 각도로 잡았습니다. 누르면 제목 칸에 들어갑니다.</p>
+          <div className="title-candidates">
             {titleCandidates.map((candidate) => (
               <button
                 key={candidate}
                 type="button"
-                className="text-command"
+                className="example-chip"
                 aria-pressed={title === candidate}
                 onClick={() => setTitle(candidate)}
                 disabled={readOnly}
               >
-                {title === candidate ? "선택됨 · " : ""}{candidate}
+                {title === candidate && <Icon name="check" />}
+                {candidate}
               </button>
             ))}
           </div>
         </section>
       )}
-      <section className="panel section-stack panel-v2">
-        <div className="field-group"><label className="label">작품 제목</label><input className="field" value={title} onChange={(event) => setTitle(event.target.value)} disabled={readOnly} aria-label="작품 제목" /></div>
-        <div className="field-group"><label className="label">장르</label><input className="field" value={genre} onChange={(event) => setGenre(event.target.value)} disabled={readOnly} /></div>
-        <div className="field-group"><label className="label">한 줄 소개</label><textarea className="field compact-textarea" value={logline} onChange={(event) => setLogline(event.target.value)} disabled={readOnly} /></div>
-        <div className="field-group"><label className="label">작품 전제</label><textarea className="field" value={premise} onChange={(event) => setPremise(event.target.value)} disabled={readOnly} /></div>
-        <div className="field-group"><label className="label">분위기</label><input className="field" value={toneTags} onChange={(event) => setToneTags(event.target.value)} disabled={readOnly} /></div>
+
+      <section className="form-section">
+        <header className="form-section-head"><h3>기본 정보</h3></header>
+        <div className="field-group">
+          <label className="label" htmlFor="overview-title">작품 제목</label>
+          <input id="overview-title" className="field" value={title} onChange={(event) => setTitle(event.target.value)} disabled={readOnly} aria-label="작품 제목" />
+        </div>
+        <div className="grid-2">
+          <div className="field-group">
+            <label className="label" htmlFor="overview-genre">장르</label>
+            <input id="overview-genre" className="field" value={genre} onChange={(event) => setGenre(event.target.value)} disabled={readOnly} placeholder="예: 로맨스 판타지" />
+          </div>
+          <div className="field-group">
+            <label className="label" htmlFor="overview-tone">분위기</label>
+            <input id="overview-tone" className="field" value={toneTags} onChange={(event) => setToneTags(event.target.value)} disabled={readOnly} placeholder="쉼표로 구분" />
+          </div>
+        </div>
+        <div className="field-group">
+          <label className="label" htmlFor="overview-logline">한 줄 소개</label>
+          <textarea id="overview-logline" className="field compact-textarea" value={logline} onChange={(event) => setLogline(event.target.value)} disabled={readOnly} />
+        </div>
+        <div className="field-group">
+          <label className="label" htmlFor="overview-premise">작품 전제</label>
+          <textarea id="overview-premise" className="field" value={premise} onChange={(event) => setPremise(event.target.value)} disabled={readOnly} />
+        </div>
       </section>
-      <section className="panel section-stack panel-v2">
-        <div className="content-toolbar"><h2>등장인물</h2>{!readOnly && <button className="btn btn-sm" onClick={() => setCharacters((items) => items.concat({ name: "", role: "", note: "" }))}>인물 추가</button>}</div>
+
+      <details className="form-section" open={characters.length <= 4}>
+        <summary className="form-section-head">
+          <h3>등장인물 <span className="count">{characters.length}</span></h3>
+          <Icon name="chevron-down" />
+        </summary>
+        {characters.length === 0 && <p className="dock-note">아직 정리한 인물이 없습니다.</p>}
         {characters.map((character, index) => (
           <div className="overview-item" key={`character-${index}`}>
-            <input className="field" aria-label={`인물 ${index + 1} 이름`} value={character.name} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} disabled={readOnly} />
-            <input className="field" aria-label={`인물 ${index + 1} 역할`} value={character.role} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))} disabled={readOnly} />
-            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 설명`} value={character.note} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} disabled={readOnly} />
-            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 대표 대사`} value={(character.voiceSamples || []).join("\n")} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, voiceSamples: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) } : item))} placeholder="대표 대사, 줄마다 하나" disabled={readOnly} />
+            <div className="overview-item-row">
+              <input className="field" aria-label={`인물 ${index + 1} 이름`} placeholder="이름" value={character.name} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} disabled={readOnly} />
+              <input className="field" aria-label={`인물 ${index + 1} 역할`} placeholder="역할 (예: 주인공)" value={character.role} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))} disabled={readOnly} />
+              {!readOnly && (
+                <button type="button" className="icon-command danger" aria-label={`인물 ${index + 1} 삭제`} title="인물 삭제" onClick={() => setCharacters((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
+                  <Icon name="close" />
+                </button>
+              )}
+            </div>
+            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 설명`} placeholder="성격·목표·비밀" value={character.note} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} disabled={readOnly} />
+            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 대표 대사`} value={(character.voiceSamples || []).join("\n")} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, voiceSamples: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) } : item))} placeholder="대표 대사 (줄마다 하나, 말투 다듬기에 씁니다)" disabled={readOnly} />
           </div>
         ))}
-      </section>
-      <section className="panel section-stack panel-v2">
-        <div className="content-toolbar"><h2>회차별 요약</h2>{!readOnly && <button className="btn btn-sm" onClick={() => setEpisodeSeeds((items) => items.concat({ no: items.length + 1, title: "", beat: "" }))}>회차 추가</button>}</div>
+        {!readOnly && <button type="button" className="btn btn-sm" onClick={() => setCharacters((items) => items.concat({ name: "", role: "", note: "" }))}><Icon name="plus" />인물 추가</button>}
+      </details>
+
+      <details className="form-section" open={episodeSeeds.length <= 4}>
+        <summary className="form-section-head">
+          <h3>회차별 요약 <span className="count">{episodeSeeds.length}</span></h3>
+          <Icon name="chevron-down" />
+        </summary>
+        {episodeSeeds.length === 0 && <p className="dock-note">아직 회차 요약이 없습니다.</p>}
         {episodeSeeds.map((episode, index) => (
           <div className="overview-item" key={`episode-${index}`}>
-            <input className="field" aria-label={`${index + 1}화 번호`} value={episode.no} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, no: Number(event.target.value) || item.no } : item))} disabled={readOnly} />
-            <input className="field" aria-label={`${index + 1}화 제목`} value={episode.title} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} disabled={readOnly} />
-            <textarea className="field compact-textarea" aria-label={`${index + 1}화 요약`} value={episode.beat} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, beat: event.target.value } : item))} disabled={readOnly} />
+            <div className="overview-item-row">
+              <input className="field field-no" aria-label={`${index + 1}화 번호`} inputMode="numeric" value={episode.no} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, no: Number(event.target.value) || item.no } : item))} disabled={readOnly} />
+              <input className="field" aria-label={`${index + 1}화 제목`} placeholder="회차 제목" value={episode.title} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} disabled={readOnly} />
+              {!readOnly && (
+                <button type="button" className="icon-command danger" aria-label={`${index + 1}화 요약 삭제`} title="요약 삭제" onClick={() => setEpisodeSeeds((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
+                  <Icon name="close" />
+                </button>
+              )}
+            </div>
+            <textarea className="field compact-textarea" aria-label={`${index + 1}화 요약`} placeholder="이 회차에서 일어나는 일" value={episode.beat} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, beat: event.target.value } : item))} disabled={readOnly} />
           </div>
         ))}
-      </section>
-      <section className="panel section-stack panel-v2">
-        <h2>문체 가이드</h2>
-        <textarea className="field compact-textarea" aria-label="작가 문체 가이드" value={styleGuideText} onChange={(event) => setStyleGuideText(event.target.value)} placeholder="줄마다 규칙 하나. 모든 문장 다듬기에 공통 적용됩니다." disabled={readOnly} />
-      </section>
-      {project.overviewSuggestion && (
-        <section className="panel panel-v2">
-          <h2>제안과 저장본</h2>
-          {project.overviewSuggestion.logline !== project.logline && (
-            <p className="inline-diff"><del>{project.logline}</del> <ins>{project.overviewSuggestion.logline}</ins></p>
-          )}
-          {project.overviewSuggestion.premise !== project.premise && (
-            <p className="dock-note">전제 제안이 저장본과 다릅니다.</p>
-          )}
+        {!readOnly && <button type="button" className="btn btn-sm" onClick={() => setEpisodeSeeds((items) => items.concat({ no: items.length + 1, title: "", beat: "" }))}><Icon name="plus" />회차 요약 추가</button>}
+      </details>
+
+      <details className="form-section" open={Boolean(styleGuideText.trim())}>
+        <summary className="form-section-head">
+          <h3>문체 가이드</h3>
+          <Icon name="chevron-down" />
+        </summary>
+        <textarea className="field compact-textarea" aria-label="작가 문체 가이드" value={styleGuideText} onChange={(event) => setStyleGuideText(event.target.value)} placeholder="줄마다 규칙 하나. 예: 대사는 짧게 끊는다." disabled={readOnly} />
+        <p className="dock-note">여기 적은 규칙은 모든 문장 다듬기에 함께 적용됩니다.</p>
+      </details>
+
+      {project.overviewSuggestion && project.overviewSuggestion.logline !== project.logline && (
+        <section className="form-section">
+          <header className="form-section-head"><h3>제안과 저장본 비교</h3></header>
+          <p className="inline-diff"><del>{project.logline}</del> <ins>{project.overviewSuggestion.logline}</ins></p>
+          {project.overviewSuggestion.premise !== project.premise && <p className="dock-note">작품 전제도 저장본과 다릅니다.</p>}
         </section>
       )}
-      {!readOnly && <button className="btn btn-primary" onClick={() => void save()} disabled={!!busy || !title.trim() || !logline.trim() || !premise.trim()}>{busy ? <span className="spinner" /> : "개요로 저장"}</button>}
+
+      {!readOnly && (
+        <div className={`sticky-save ${dirty ? "dirty" : ""}`}>
+          {dirty
+            ? <span className="sticky-save-note" data-testid="overview-dirty">저장하지 않은 개요가 있습니다.</span>
+            : <span className="sticky-save-note muted">저장된 상태입니다.</span>}
+          {dirty && <button type="button" className="btn btn-sm btn-ghost" onClick={resetToSaved}>되돌리기</button>}
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => void save()} disabled={!!busy || !dirty || !canSave} title={canSave ? undefined : "제목·한 줄 소개·작품 전제를 채워야 저장할 수 있습니다"}>
+            {busy === "개요 저장 중" ? <span className="spinner" /> : null}
+            개요로 저장
+          </button>
+        </div>
+      )}
     </div>
   );
 }
+
+/* ── 자료·설정 메모 ─────────────────────────────────────────────────────── */
 
 export function SourcesDialog({
   project,
@@ -942,6 +1207,7 @@ export function SourcesDialog({
 }) {
   const [label, setLabel] = useState("");
   const [text, setText] = useState("");
+  const sources = project.sources.filter((source) => source.kind !== "manuscript");
   const ingestText = async () => {
     if (text.trim().length < 4) return;
     setBusy("자료 읽는 중");
@@ -952,8 +1218,8 @@ export function SourcesDialog({
       setLabel("");
       flash(
         res.fallback
-          ? `${res.candidates.length}개를 뽑았어요 (${fallbackNotice(res.fallbackReason)})`
-          : `AI가 ${res.candidates.length}개를 뽑았어요`
+          ? `후보 ${res.candidates.length}개를 찾았습니다 (${fallbackNotice(res.fallbackReason)})`
+          : `AI가 후보 ${res.candidates.length}개를 찾았습니다`
       );
       if (res.candidates.length > 0) onOpenInbox();
     } catch (e) {
@@ -964,36 +1230,62 @@ export function SourcesDialog({
   };
 
   return (
-    <div className="studio-dialog" role="dialog" aria-labelledby="sources-title">
-      <div className="studio-dialog-card">
-        <div className="content-toolbar">
-          <h2 id="sources-title">{FE15.addNote}</h2>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
-        </div>
-        <Head title="자료" desc="메모나 초안을 문장 단위로 저장합니다." />
-        <div className="panel panel-v2">
-          <label className="label">자료 이름 (선택)</label>
-          <input className="field" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="예: 1화 초안 / 세계관 메모" />
-          <label className="label field-label-spaced">내용</label>
-          <textarea className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="작품 설정, 인물, 사건, 메모를 그대로 붙여넣으세요." />
-          <button className="btn btn-primary section-gap-top" onClick={() => void ingestText()} disabled={readOnly || !!busy || text.trim().length < 4}>
-            {busy ? <span className="spinner" /> : "자료 넣고 설정 뽑기"}
-          </button>
-        </div>
-        <BatchImporter project={project} setProject={setProject} destination="sources" readOnly={readOnly} flash={flash} onCandidatesFound={onOpenInbox} />
-        <div className="panel panel-v2">
-          <div className="panel-title panel-title-v2"><h2>넣은 자료</h2><span className="conf">{project.sources.length}개</span></div>
-          {project.sources.length === 0 ? <div className="empty-note">아직 넣은 자료가 없습니다.</div> : project.sources.map((s) => (
-            <div className="bible-item" key={s.id}>
-              <div className="t">{s.label} <span className="badge badge-spaced">{s.kind}</span></div>
-              <div className="s">문장 {s.spans.length}개 · 글자 {s.text.length.toLocaleString()}자</div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+    <Dialog
+      title={FE15.addNote}
+      description="기획서·세계관 메모·이전 원고를 넣으면 인물과 설정 후보를 찾아 '새로 찾은 설정'에 올립니다."
+      size="lg"
+      onClose={onClose}
+    >
+      {!readOnly && (
+        <section className="form-section">
+          <div className="field-group">
+            <label className="label" htmlFor="source-label">자료 이름 <span className="muted">(선택)</span></label>
+            <input id="source-label" className="field" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="예: 세계관 메모, 3부 기획서" />
+          </div>
+          <div className="field-group">
+            <label className="label" htmlFor="source-text">내용</label>
+            <textarea id="source-text" className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="작품 설정, 인물, 사건 메모를 그대로 붙여넣으세요." rows={8} />
+          </div>
+          <div className="btn-row form-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void ingestText()} disabled={!!busy || text.trim().length < 4}>
+              {busy === "자료 읽는 중" ? <span className="spinner" /> : <Icon name="sparkle" />}
+              자료 넣고 설정 찾기
+            </button>
+          </div>
+        </section>
+      )}
+      {!readOnly && (
+        <details className="form-section">
+          <summary className="form-section-head">
+            <h3>파일로 자료 올리기</h3>
+            <Icon name="chevron-down" />
+          </summary>
+          <BatchImporter project={project} setProject={setProject} destination="sources" readOnly={readOnly} flash={flash} onCandidatesFound={onOpenInbox} embedded />
+        </details>
+      )}
+      <section className="form-section">
+        <header className="form-section-head"><h3>넣은 자료 <span className="count">{sources.length}</span></h3></header>
+        {sources.length === 0 ? <p className="dock-note">아직 넣은 자료가 없습니다. 원고 회차는 여기가 아니라 회차 목록에 있습니다.</p> : (
+          <ul className="simple-list">
+            {sources.map((s) => (
+              <li key={s.id}>
+                <div className="simple-list-main">
+                  <strong>{s.label}</strong>
+                  <span className="muted">문장 {s.spans.length.toLocaleString("ko-KR")}개 · {s.text.length.toLocaleString("ko-KR")}자 · {formatShortDate(s.createdAt)}</span>
+                </div>
+                <span className="badge">{SOURCE_KIND_LABEL[s.kind] || s.kind}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </Dialog>
   );
 }
+
+/* ── 투고 자료 ───────────────────────────────────────────────────────── */
+
+const EXPORT_STEPS = ["목적", "회차", "포함 항목", "확인", "내려받기"];
 
 export function ExportDialog({ project, flash, onClose }: {
   project: Project;
@@ -1005,7 +1297,7 @@ export function ExportDialog({ project, flash, onClose }: {
   const [step, setStep] = useState(0);
   const [purpose, setPurpose] = useState<ExportPreset>("contest");
   const [chapterMode, setChapterMode] = useState<"all" | "firstN" | "pick">("all");
-  const [firstN, setFirstN] = useState(3);
+  const [firstN, setFirstN] = useState(Math.min(3, Math.max(1, chapters.length)));
   const [selected, setSelected] = useState<string[]>(chapters.map((chapter) => chapter.id));
   const [include, setInclude] = useState<ExportInclude>(PRESET_INCLUDE.contest);
   const [includeUnverified, setIncludeUnverified] = useState(false);
@@ -1020,7 +1312,10 @@ export function ExportDialog({ project, flash, onClose }: {
     : chapterMode === "firstN"
       ? chapters.slice(0, Math.max(1, firstN)).map((chapter) => chapter.id)
       : selected;
+  const chosen = chapters.filter((chapter) => chosenIds.includes(chapter.id));
+  const totalChars = chosen.reduce((sum, chapter) => sum + (typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0), 0);
   const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : current.concat(id));
+  const includedLabels = (Object.keys(INCLUDE_LABEL) as (keyof ExportInclude)[]).filter((key) => include[key]).map((key) => INCLUDE_LABEL[key]);
   const download = async (format: "docx" | "md" | "json") => {
     setBusy(true);
     try {
@@ -1038,7 +1333,7 @@ export function ExportDialog({ project, flash, onClose }: {
     } catch (error) {
       const err = error as Error & { status?: number; unverifiedCount?: number };
       if (err.status === 409) {
-        flash("확인이 끝나지 않은 설정이 있습니다. 포함 여부를 선택한 뒤 다시 내려받으세요.", true);
+        flash("확인하지 않은 설정이 있습니다. 포함할지 고른 뒤 다시 내려받으세요.", true);
         setStep(2);
       } else {
         flash(err.message, true);
@@ -1047,83 +1342,124 @@ export function ExportDialog({ project, flash, onClose }: {
       setBusy(false);
     }
   };
-  const steps = ["목적", "회차", "항목", "미리보기", "다운로드"];
+  const canNext = step !== 1 || chosenIds.length > 0;
   return (
-    <div className="studio-dialog" role="dialog" aria-labelledby="export-title" data-testid="export-wizard">
-      <div className="studio-dialog-card">
-        <div className="content-toolbar">
-          <h2 id="export-title">{FE15.submissionPack}</h2>
-          <button className="btn btn-sm btn-ghost" onClick={onClose}>닫기</button>
+    <Dialog
+      title={FE15.submissionPack}
+      description="투고 목적에 맞춰 원고와 개요를 한 파일로 묶습니다."
+      size="lg"
+      testId="export-wizard"
+      onClose={onClose}
+      footer={(
+        <>
+          <span className="dialog-foot-meta">{step + 1} / {EXPORT_STEPS.length} · {EXPORT_STEPS[step]}</span>
+          {step > 0 && <button type="button" className="btn" onClick={() => setStep((value) => value - 1)}>이전</button>}
+          {step < EXPORT_STEPS.length - 1 && <button type="button" className="btn btn-primary" onClick={() => setStep((value) => value + 1)} disabled={!canNext}>다음</button>}
+        </>
+      )}
+    >
+      <ol className="stepper" aria-label="진행 단계">
+        {EXPORT_STEPS.map((name, index) => (
+          <li key={name} data-state={index < step ? "done" : index === step ? "current" : "todo"} aria-current={index === step ? "step" : undefined}>
+            <span className="stepper-dot">{index < step ? <Icon name="check" size={12} /> : index + 1}</span>
+            <span className="stepper-label">{name}</span>
+          </li>
+        ))}
+      </ol>
+      {step === 0 && (
+        <div className="choice-grid" data-testid="export-purpose">
+          {(Object.keys(PRESET_LABEL) as ExportPreset[]).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="choice-card"
+              aria-pressed={purpose === preset}
+              onClick={() => choosePurpose(preset)}
+            >
+              <strong>{PRESET_LABEL[preset]}</strong>
+              <span>
+                {preset === "backup"
+                  ? "모든 원고와 설정을 다른 기기로 옮길 수 있는 백업 파일"
+                  : (Object.keys(INCLUDE_LABEL) as (keyof ExportInclude)[]).filter((key) => PRESET_INCLUDE[preset][key]).map((key) => INCLUDE_LABEL[key]).join(" · ")}
+              </span>
+            </button>
+          ))}
         </div>
-        <p className="dock-note">{steps[step]} · {step + 1}/{steps.length}</p>
-        {step === 0 && (
-          <div className="panel panel-v2" data-testid="export-purpose">
-            {(Object.keys(PRESET_LABEL) as ExportPreset[]).map((preset) => (
-              <button
-                key={preset}
-                className={`btn ${purpose === preset ? "btn-primary" : ""}`}
-                onClick={() => choosePurpose(preset)}
-              >
-                {PRESET_LABEL[preset]}
-              </button>
-            ))}
+      )}
+      {step === 1 && (
+        <div className="form-stack">
+          <div className="segmented-control" aria-label="회차 범위">
+            <button type="button" aria-pressed={chapterMode === "all"} onClick={() => setChapterMode("all")}>전체 {chapters.length}화</button>
+            <button type="button" aria-pressed={chapterMode === "firstN"} onClick={() => setChapterMode("firstN")}>앞에서부터</button>
+            <button type="button" aria-pressed={chapterMode === "pick"} onClick={() => setChapterMode("pick")}>직접 고르기</button>
           </div>
-        )}
-        {step === 1 && (
-          <div className="panel panel-v2">
-            <div className="segmented-control" aria-label="회차 범위">
-              <button type="button" aria-pressed={chapterMode === "all"} onClick={() => setChapterMode("all")}>전체</button>
-              <button type="button" aria-pressed={chapterMode === "firstN"} onClick={() => setChapterMode("firstN")}>첫 N화</button>
-              <button type="button" aria-pressed={chapterMode === "pick"} onClick={() => setChapterMode("pick")}>직접 선택</button>
-            </div>
-            {chapterMode === "firstN" && (
-              <label className="label">
-                첫
-                <input className="field" type="number" min={1} max={chapters.length} value={firstN} onChange={(event) => setFirstN(Number(event.target.value) || 1)} aria-label="첫 회차 수" />
-                화
-              </label>
-            )}
-            {chapterMode === "pick" && chapters.map((chapter) => (
-              <label key={chapter.id} className="export-chapter">
-                <input type="checkbox" checked={selected.includes(chapter.id)} onChange={() => toggle(chapter.id)} />
-                {chapter.title}
-              </label>
-            ))}
-          </div>
-        )}
-        {step === 2 && (
-          <div className="panel panel-v2">
-            {(Object.keys(INCLUDE_LABEL) as (keyof ExportInclude)[]).map((key) => (
-              <label key={key} className="export-chapter">
+          {chapterMode === "firstN" && (
+            <label className="inline-number">
+              앞에서부터
+              <input className="field" type="number" min={1} max={chapters.length} value={firstN} onChange={(event) => setFirstN(Math.max(1, Math.min(chapters.length, Number(event.target.value) || 1)))} aria-label="첫 회차 수" />
+              화까지
+            </label>
+          )}
+          {chapterMode === "pick" && (
+            <ul className="check-list">
+              {chapters.map((chapter) => (
+                <li key={chapter.id}>
+                  <label className="check-row">
+                    <input type="checkbox" checked={selected.includes(chapter.id)} onChange={() => toggle(chapter.id)} />
+                    <span>{chapter.title}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="dock-note">{chosenIds.length}개 회차 · {totalChars.toLocaleString("ko-KR")}자</p>
+        </div>
+      )}
+      {step === 2 && (
+        <ul className="check-list">
+          {(Object.keys(INCLUDE_LABEL) as (keyof ExportInclude)[]).map((key) => (
+            <li key={key}>
+              <label className="check-row">
                 <input type="checkbox" checked={include[key]} onChange={(event) => setInclude((current) => ({ ...current, [key]: event.target.checked }))} />
-                {INCLUDE_LABEL[key]}
+                <span>{INCLUDE_LABEL[key]}</span>
               </label>
-            ))}
-            {unverified > 0 && (
-              <label className="export-chapter">
+            </li>
+          ))}
+          {unverified > 0 && (
+            <li>
+              <label className="check-row check-row-warn">
                 <input type="checkbox" checked={includeUnverified} onChange={(event) => setIncludeUnverified(event.target.checked)} />
-                미검증 설정 {unverified}건 포함
+                <span>아직 확인하지 않은 설정 {unverified}개도 넣기</span>
               </label>
-            )}
+            </li>
+          )}
+        </ul>
+      )}
+      {step === 3 && (
+        <dl className="summary-list">
+          <div><dt>목적</dt><dd>{PRESET_LABEL[purpose]}</dd></div>
+          <div><dt>회차</dt><dd>{chosen.length}개 · {totalChars.toLocaleString("ko-KR")}자</dd></div>
+          <div><dt>포함</dt><dd>{includedLabels.join(" · ") || "없음"}</dd></div>
+          <div className="summary-list-wide">
+            <dt>회차 목록</dt>
+            <dd>
+              <ol className="summary-chapters">
+                {chosen.map((chapter) => <li key={chapter.id}>{chapter.title}</li>)}
+              </ol>
+            </dd>
           </div>
-        )}
-        {step === 3 && (
-          <div className="panel panel-v2">
-            <p>{chosenIds.length}개 회차 · {PRESET_LABEL[purpose]}</p>
-            <ul>{chapters.filter((chapter) => chosenIds.includes(chapter.id)).map((chapter) => <li key={chapter.id}>{chapter.title} · {(typeof chapter.content === "string" ? chapter.content.length : chapter.characterCount || 0).toLocaleString("ko-KR")}자</li>)}</ul>
-          </div>
-        )}
-        {step === 4 && (
-          <div className="btn-row">
-            <button className="btn btn-primary" disabled={busy || chosenIds.length === 0} onClick={() => void download(purpose === "backup" ? "json" : "docx")}>워드/JSON 내려받기</button>
-            {purpose !== "backup" && <button className="btn" disabled={busy} onClick={() => void download("md")}>마크다운</button>}
-          </div>
-        )}
-        <div className="btn-row">
-          {step > 0 && <button className="btn" onClick={() => setStep((value) => value - 1)}>이전</button>}
-          {step < 4 && <button className="btn btn-primary" onClick={() => setStep((value) => value + 1)}>다음</button>}
+        </dl>
+      )}
+      {step === 4 && (
+        <div className="download-block">
+          <button type="button" className="btn btn-primary btn-lg" disabled={busy || chosenIds.length === 0} onClick={() => void download(purpose === "backup" ? "json" : "docx")}>
+            {busy ? <span className="spinner" /> : <Icon name="upload" style={{ transform: "rotate(180deg)" }} />}
+            {purpose === "backup" ? "백업 파일(.json) 내려받기" : "워드 파일(.docx) 내려받기"}
+          </button>
+          {purpose !== "backup" && <button type="button" className="btn btn-lg" disabled={busy} onClick={() => void download("md")}>마크다운(.md)으로 받기</button>}
+          <p className="dock-note">한글 글꼴이 깨지지 않는 워드 파일입니다. 한컴오피스에서도 열 수 있습니다.</p>
         </div>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 }

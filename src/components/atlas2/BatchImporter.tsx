@@ -11,7 +11,8 @@ const BATCH_STATUS_LABEL: Record<string, string> = {
   partial: "일부 실패", failed: "실패", canceled: "취소됨",
 };
 
-export function BatchImporter({ project, setProject, destination, readOnly, flash, onCandidatesFound }: {
+export function BatchImporter({ project, setProject, destination, readOnly, flash, onCandidatesFound, embedded = false }: {
+  embedded?: boolean;
   project: Project;
   setProject: (project: Project) => void;
   destination: ImportDestination;
@@ -124,14 +125,16 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
   };
 
   return (
-    <section className="batch-importer panel section-stack">
-      <div className="content-toolbar">
-        <div><span className="eyebrow">대량 가져오기</span><h2>{destination === "manuscript" ? "원고 회차 추가" : "참고 자료 추가"}</h2></div>
-        <span className="conf">최대 50개 · 전체 200MB</span>
-      </div>
+    <section className={`batch-importer ${embedded ? "embedded" : ""}`}>
+      {!embedded && (
+        <div className="content-toolbar">
+          <h2>{destination === "manuscript" ? "원고 파일로 회차 추가" : "파일로 자료 추가"}</h2>
+          <span className="conf">최대 50개 · 전체 200MB</span>
+        </div>
+      )}
       {!readOnly && <FileDropzone inputRef={inputRef} onFiles={selectFiles} onReject={setError}
         multiple compact disabled={uploading} state={error ? "error" : uploading ? "loading" : files.length ? "ready" : "idle"}
-        title="TXT · Markdown · Word · PDF · HWPX" detail="파일 하나를 회차 또는 자료로 저장합니다. 한 파일에 여러 화가 있으면 회차로 나눕니다.">
+        title={destination === "manuscript" ? "원고 파일을 끌어 놓으세요" : "자료 파일을 끌어 놓으세요"} detail="TXT · Markdown · Word · PDF · HWPX, 최대 50개·200MB. 한 파일에 여러 화가 있으면 회차로 나눕니다.">
         {files.length > 0 && <div className="file-preview"><b>{files.length}개 선택됨</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)}MB · 파일명 자연 순서</span></div>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </FileDropzone>}

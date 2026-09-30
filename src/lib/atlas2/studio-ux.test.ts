@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readAppStyles } from "./test-helpers/styles";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -187,9 +188,12 @@ describe("FE-15 studio copy", () => {
     expect(studioSource).toContain("permanent-delete-chapter");
     expect(studioSource).not.toContain("준비 중");
     expect(dockSource).toContain("FE15.sidePanel");
-    expect(dockSource).toContain("data-testid=\"studio-side-panel\"");
-    expect(dockSource).toContain("DockLauncher");
-    expect(studioSource).toContain("<DockLauncher");
+    expect(studioSource).toContain("data-testid=\"studio-side-panel\"");
+    expect(studioSource).toContain("data-testid=\"studio-sidebar-toggle\"");
+    expect(studioSource).toContain("<ChapterList");
+    expect(dockSource).not.toContain("DockLauncher");
+    expect(studioSource).not.toContain("studio-fab");
+    expect(studioSource).not.toContain("window.confirm");
     expect(studioSource).not.toContain("studio-dock-tabs");
     expect(studioSource).not.toContain("chapter-switcher");
     expect(studioSource).not.toContain("▾");
@@ -235,7 +239,8 @@ describe("studio theme and chapter delete helpers", () => {
     expect(chapterListSource).toContain("mergeChapters");
     expect(chapterListSource).toContain("다음 회차와 합치기");
     expect(chapterListSource).toContain("chapter-item-actions");
-    expect(chapterListSource).toContain("chapter-item-merge-slot");
+    expect(chapterListSource).toContain("useConfirm");
+    expect(chapterListSource).not.toContain("window.confirm");
     expect(chapterListSource).toContain("data-active");
     expect(chapterListSource).toContain("title={chapter.title}");
   });
@@ -246,7 +251,7 @@ describe("writing compose and chapter list width", () => {
     const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(studioSource).toContain("chapter-title-input");
     expect(studioSource).toContain("save-indicator-v2");
     expect(studioSource).toContain("onWritingChrome");
@@ -254,10 +259,9 @@ describe("writing compose and chapter list width", () => {
     expect(editorSource).not.toContain("studio-empty-tip");
     expect(dockSource).toContain("className=\"dock-tabs\"");
     expect(dockSource).toContain("className=\"dock-chrome\"");
-    expect(dockSource).toContain("className=\"dock-chrome-bar\"");
     expect(dockSource).toContain("short: \"점검\"");
     expect(dockSource).not.toContain("studio-dock-tabs");
-    expect(cssSource).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
+    expect(cssSource).toContain(".studio-shell");
     expect(cssSource).toContain(".manuscript-placeholder");
     expect(cssSource).toContain(".studio-title-sep");
   });
@@ -265,7 +269,7 @@ describe("writing compose and chapter list width", () => {
   it("keeps AI tools docked while the manuscript scrolls", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).toContain("writing-compose");
     expect(cssSource).toContain(".writing-compose");
     expect(cssSource).toMatch(/\.studio-root \.writing-surface \{[\s\S]*?overflow: hidden;/);
@@ -275,27 +279,33 @@ describe("writing compose and chapter list width", () => {
     expect(dockSource).toContain("AssistResultPanel");
     expect(dockSource).toContain("다듬기");
     expect(readFileSync(join(here, "../../components/atlas2/AssistResultPanel.tsx"), "utf8")).toContain("data-testid=\"assist-dismiss\"");
-    expect(cssSource).toContain("assist-panel-overlay");
+    expect(cssSource).toMatch(/\.writing-assist-dock \{[\s\S]*?position: absolute;/);
   });
 
   it("gives chapter titles enough sidebar width to stay readable", () => {
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
-    expect(cssSource).toContain("--studio-list-w: 360px");
-    expect(cssSource).toContain("grid-template-columns: 4.6rem var(--control-h) 2.8rem");
+    const cssSource = readAppStyles();
+    expect(cssSource).toContain("--sidebar-w: 272px");
+    expect(cssSource).toMatch(/\.chapter-item strong \{[\s\S]*?text-overflow: ellipsis;/);
   });
 
-  it("collapses selection tools, notes, restore, and analyze into one status band", () => {
+  it("keeps the toolbar compact and moves save points into version history", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).toContain("writing-status-band");
     expect(editorSource).toContain("data-testid=\"writing-status-band\"");
     expect(editorSource).not.toContain("className=\"writing-footer\"");
     expect(editorSource).toContain("assist-undo-toast");
-    expect(editorSource).toContain('role="group" aria-label="저장 지점"');
-    expect(editorSource).toContain("지금 저장 지점 남기기");
-    expect(editorSource).toContain('aria-label="복원할 원고 버전"');
+    expect(editorSource).toContain("<VersionHistoryDialog");
+    expect(editorSource).toContain("버전 기록");
+    expect(editorSource).toContain('data-testid="restore-undo"');
+    expect(editorSource).not.toContain("project.manuscriptRevisions");
     expect(editorSource).toContain('role="group" aria-label="표시 설정"');
     expect(editorSource).toContain('role="group" aria-label="서식"');
+    expect(editorSource).not.toContain("manuscript-resize-handle");
+    const historySource = readFileSync(join(here, "../../components/atlas2/VersionHistoryDialog.tsx"), "utf8");
+    expect(historySource).toContain("client.getRevision");
+    expect(historySource).toContain("지금 버전 저장");
+    expect(historySource).toContain("이 버전으로 복원");
     expect(editorSource).not.toContain("checkpoint-popover");
     expect(editorSource).not.toContain("toolbar-popover");
     expect(editorSource).not.toContain('role="dialog" aria-label="저장 지점"');
@@ -305,21 +315,21 @@ describe("writing compose and chapter list width", () => {
     expect(editorSource).not.toContain("data-testid=\"note-from-selection\"");
     expect(cssSource).toContain(".writing-status-band");
     expect(cssSource).toContain("min-height: 40px");
+    expect(cssSource).toMatch(/\.manuscript-page \{[\s\S]*?max-width: calc\(var\(--measure-manuscript\)/);
   });
 
-  it("opens the dock as a right overlay on desktop and a 50dvh sheet on mobile", () => {
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+  it("docks the assistant as a column on desktop and a bottom sheet on mobile", () => {
+    const cssSource = readAppStyles();
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
     const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
-    expect(cssSource).toContain("width: 380px");
-    expect(cssSource).toContain("max-height: 50dvh");
-    expect(cssSource).toContain(".studio-fab");
-    expect(cssSource).toMatch(/@media \(min-width: 860px\) \{\s*\.studio-dock-scrim \{[\s\S]*?pointer-events: none;/);
+    expect(cssSource).toContain("--assistant-w: 392px");
+    expect(cssSource).toMatch(/@media \(max-width: 859px\) \{[\s\S]*?\.studio-assistant \{[\s\S]*?height: min\(82dvh, 720px\);/);
+    expect(cssSource).not.toContain(".studio-fab");
     expect(dockSource).toContain("dock-handle");
-    expect(dockSource).toContain("{ key: \"chapters\", label: \"회차\" }");
-    expect(dockSource).toContain("aria-haspopup=\"menu\"");
+    expect(dockSource).not.toContain("{ key: \"chapters\"");
+    expect(dockSource).toContain("role=\"tablist\"");
     expect(dockSource).not.toContain("label: \"댓글\"");
-    expect(studioSource).toContain("data-sheet={search.panel === \"chapters\" ? \"chapters\" : undefined}");
+    expect(studioSource).toContain("search.panel !== \"chapters\"");
     expect(studioSource).toContain("onOpenAssistPanel");
   });
 });
@@ -328,11 +338,22 @@ describe("manuscript notes chrome", () => {
   it("does not ship a comment composer in the writing column", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).not.toContain("ManuscriptNotes");
     expect(editorSource).not.toContain("manuscript-note-body");
     expect(dockSource).not.toContain("ManuscriptNotes");
     expect(cssSource).not.toContain(".manuscript-notes");
-    expect(cssSource).toMatch(/\.tiptap-manuscript \.ProseMirror \{[\s\S]*?padding-block: var\(--space-4\);/);
+    expect(cssSource).toMatch(/\.tiptap-manuscript \.ProseMirror \{[\s\S]*?padding-block: var\(--space-10\) 30vh;/);
+  });
+});
+
+describe("writer-facing text", () => {
+  it("never shows the internal term canon", async () => {
+    const { writerText } = await import("./studio-copy");
+    expect(writerText("초안이 canon과 충돌: 김민아는 범인을 모르는데")).toBe("초안이 설정과 충돌: 김민아는 범인을 모르는데");
+    expect(writerText("승인된 canon에는 근거가 없습니다")).toBe("확인한 설정에는 근거가 없습니다");
+    expect(writerText("새 설정이라면 canon으로 등록하세요.")).toBe("새 설정이라면 설정집에 등록하세요.");
+    expect(writerText("Canon check")).toBe("설정 check");
+    expect(writerText(undefined)).toBe("");
   });
 });

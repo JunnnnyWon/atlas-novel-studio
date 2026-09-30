@@ -32,6 +32,9 @@ function loadEnvFiles(): Record<string, string> {
 export function readRepoEnv(name: string): string | null {
   const fromProcess = process.env[name]?.trim();
   if (fromProcess) return fromProcess;
+  // E2E stub runs must stay deterministic and must not spend real API credits
+  // through keys that happen to sit in the local env file.
+  if (process.env.ATLAS2_E2E_STUB === "1") return null;
   const fromFile = loadEnvFiles()[name]?.trim();
   return fromFile || null;
 }

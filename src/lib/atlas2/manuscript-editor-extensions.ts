@@ -7,6 +7,7 @@ import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import TextStyle from "@tiptap/extension-text-style";
 import Underline from "@tiptap/extension-underline";
+import { plainRangeToDocRange } from "./plain-offset";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -190,7 +191,51 @@ function noteMarksExtension(getNotes: () => NoteMarkRange[]) {
   });
 }
 
-export function createManuscriptEditorExtensions(options?: { getNoteMarks?: () => NoteMarkRange[] }) {
+export type SearchHighlight = { query: string; active: number };
+export const SEARCH_HIGHLIGHT_META = "atlasSearchHighlight";
+const SEARCH_HIGHLIGHT_KEY = new PluginKey("searchHighlight");
+const SEARCH_HIGHLIGHT_LIMIT = 500;
+
+/** Plain-text offsets of every match, capped so huge chapters stay responsive. */
+export function findPlainMatches(plain: string, query: string, limit = SEARCH_HIGHLIGHT_LIMIT): number[] {
+  if (!query) return [];
+  const hits: number[] = [];
+  let index = plain.indexOf(query);
+  while (index >= 0 && hits.length < limit) {
+    hits.push(index);
+    index = plain.indexOf(query, index + query.length);
+  }
+  return hits;
+}
+
+/** Highlights find-bar matches without moving focus out of the find input. */
+function searchHighlightExtension(getSearch: () => SearchHighlight) {
+  return Extension.create({
+    name: "searchHighlight",
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          key: SEARCH_HIGHLIGHT_KEY,
+          props: {
+            decorations(state) {
+              const { query, active } = getSearch();
+              if (!query) return null;
+              const plain = state.doc.textBetween(0, state.doc.content.size, "\n");
+              const decorations = findPlainMatches(plain, query).flatMap((start, index) => {
+                const range = plainRangeToDocRange(state.doc, start, start + query.length);
+                if (!range || range.to <= range.from) return [];
+                return [Decoration.inline(range.from, range.to, { class: index === active ? "search-hit current" : "search-hit" })];
+              });
+              return DecorationSet.create(state.doc, decorations);
+            },
+          },
+        }),
+      ];
+    },
+  });
+}
+
+export function createManuscriptEditorExtensions(options?: { getNoteMarks?: () => NoteMarkRange[]; getSearch?: () => SearchHighlight }) {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -207,5 +252,6 @@ export function createManuscriptEditorExtensions(options?: { getNoteMarks?: () =
     ParagraphIndent,
     TextAlign.configure({ types: ["paragraph"] }),
     ...(options?.getNoteMarks ? [noteMarksExtension(options.getNoteMarks)] : []),
+    ...(options?.getSearch ? [searchHighlightExtension(options.getSearch)] : []),
   ];
 }
