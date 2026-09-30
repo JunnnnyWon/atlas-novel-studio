@@ -3,6 +3,9 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Icon } from "./Icon";
 
+/** Open dialogs, innermost last; only the top one reacts to Escape and Tab. */
+const dialogStack: symbol[] = [];
+
 const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
 /**
@@ -41,6 +44,8 @@ export function Dialog({
   onCloseRef.current = onClose;
 
   useEffect(() => {
+    const token = Symbol("dialog");
+    dialogStack.push(token);
     const previous = document.activeElement as HTMLElement | null;
     const card = cardRef.current;
     const preferred = card?.querySelector<HTMLElement>("[data-autofocus]");
@@ -48,6 +53,7 @@ export function Dialog({
     first?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -70,6 +76,8 @@ export function Dialog({
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      const index = dialogStack.indexOf(token);
+      if (index >= 0) dialogStack.splice(index, 1);
       if (previous && document.contains(previous)) previous.focus();
     };
   }, [dismissible]);

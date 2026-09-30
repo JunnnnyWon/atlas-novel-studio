@@ -544,7 +544,8 @@ textarea.field.review-editor { min-height: 160px; }
 }
 .segmented-control button:hover { border-color: var(--border-strong); color: var(--text); }
 .segmented-control button[aria-pressed="true"],
-.segmented-control button[aria-selected="true"] {
+.segmented-control button[aria-selected="true"],
+.segmented-control button[aria-checked="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -761,10 +762,8 @@ textarea.field.review-editor { min-height: 160px; }
 
 .menu-anchor { position: relative; display: inline-flex; }
 .menu-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 90;
+  position: fixed;
+  z-index: 110;
   display: grid;
   gap: 1px;
   min-width: 200px;
@@ -778,8 +777,6 @@ textarea.field.review-editor { min-height: 160px; }
   box-shadow: var(--shadow-lg);
   animation: menu-in var(--duration-fast) var(--ease-out);
 }
-.menu-popover[data-align="start"] { right: auto; left: 0; }
-.menu-popover[data-placement="top"] { top: auto; bottom: calc(100% + 6px); }
 .menu-item {
   display: flex;
   align-items: center;

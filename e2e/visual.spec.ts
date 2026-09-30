@@ -83,6 +83,7 @@ test.describe("visual regression", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const created = await createProjectViaApi(request, "시각 회귀 픽스처.");
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
+    await page.getByTestId("primary-toolbar").getByRole("button", { name: /^글자 모양/ }).click();
     await expect(page.getByRole("group", { name: "표시 설정" })).toBeVisible();
     await expect(page.getByLabel("글꼴")).toBeVisible();
     await waitForFonts(page);

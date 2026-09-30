@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "./Icon";
 
 export type MenuEntry =
@@ -25,6 +25,51 @@ function focusMenuItem(popover: HTMLElement | null, index: number) {
   if (nodes.length === 0) return;
   const next = ((index % nodes.length) + nodes.length) % nodes.length;
   nodes[next]?.focus();
+}
+
+/**
+ * Fixed-position placement next to a trigger, so popovers are never clipped by
+ * scrolling toolbars or panels. Closes on outer scroll/resize via `onDismiss`.
+ */
+export function useAnchoredPopover(
+  open: boolean,
+  triggerRef: RefObject<HTMLElement | null>,
+  { align = "end", placement = "bottom", onDismiss }: { align?: "start" | "end"; placement?: "bottom" | "top"; onDismiss?: () => void } = {},
+): CSSProperties | undefined {
+  const [style, setStyle] = useState<CSSProperties>();
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  useLayoutEffect(() => {
+    if (!open) {
+      setStyle(undefined);
+      return;
+    }
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const next: CSSProperties = { position: "fixed" };
+      if (align === "start") next.left = Math.max(8, rect.left);
+      else next.right = Math.max(8, window.innerWidth - rect.right);
+      if (placement === "top") next.bottom = window.innerHeight - rect.top + 6;
+      else next.top = rect.bottom + 6;
+      setStyle(next);
+    };
+    place();
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      const trigger = triggerRef.current;
+      // Only a scroll that moves the trigger itself should close the popover.
+      if (target instanceof Node && target !== document && !(trigger && target.contains(trigger))) return;
+      dismissRef.current?.();
+    };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [align, open, placement, triggerRef]);
+  return style;
 }
 
 /**
@@ -98,6 +143,7 @@ export function Menu({
   };
 
   const withIcons = items.some((entry) => isAction(entry) && entry.icon);
+  const popoverStyle = useAnchoredPopover(open, triggerRef, { align, placement, onDismiss: () => setOpen(false) });
 
   return (
     <div className="menu-anchor" ref={rootRef}>
@@ -131,6 +177,7 @@ export function Menu({
           aria-label={ariaLabel}
           data-align={align}
           data-placement={placement}
+          style={popoverStyle}
           onKeyDown={onMenuKeyDown}
         >
           {items.map((entry, index) => {
