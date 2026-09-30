@@ -32,7 +32,7 @@
   font-size: var(--text-lg);
 }
 
-.landing-page-v2[data-theme="light"] {
+html:not([data-theme="dark"]) .landing-page-v2 {
   --glass-bg: rgba(255, 253, 248, 0.82);
   --glass-border: rgba(27, 36, 34, 0.12);
   --gradient-primary: linear-gradient(135deg, #2b8578 0%, #3a7ca5 100%);

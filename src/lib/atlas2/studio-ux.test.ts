@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readAppStyles } from "./test-helpers/styles";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -246,7 +247,7 @@ describe("writing compose and chapter list width", () => {
     const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(studioSource).toContain("chapter-title-input");
     expect(studioSource).toContain("save-indicator-v2");
     expect(studioSource).toContain("onWritingChrome");
@@ -265,7 +266,7 @@ describe("writing compose and chapter list width", () => {
   it("keeps AI tools docked while the manuscript scrolls", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).toContain("writing-compose");
     expect(cssSource).toContain(".writing-compose");
     expect(cssSource).toMatch(/\.studio-root \.writing-surface \{[\s\S]*?overflow: hidden;/);
@@ -279,14 +280,14 @@ describe("writing compose and chapter list width", () => {
   });
 
   it("gives chapter titles enough sidebar width to stay readable", () => {
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(cssSource).toContain("--studio-list-w: 360px");
     expect(cssSource).toContain("grid-template-columns: 4.6rem var(--control-h) 2.8rem");
   });
 
   it("collapses selection tools, notes, restore, and analyze into one status band", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).toContain("writing-status-band");
     expect(editorSource).toContain("data-testid=\"writing-status-band\"");
     expect(editorSource).not.toContain("className=\"writing-footer\"");
@@ -308,7 +309,7 @@ describe("writing compose and chapter list width", () => {
   });
 
   it("opens the dock as a right overlay on desktop and a 50dvh sheet on mobile", () => {
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
     const studioSource = readFileSync(join(here, "../../components/atlas2/Studio.tsx"), "utf8");
     expect(cssSource).toContain("width: 380px");
@@ -328,7 +329,7 @@ describe("manuscript notes chrome", () => {
   it("does not ship a comment composer in the writing column", () => {
     const editorSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
     const dockSource = readFileSync(join(here, "../../components/atlas2/Dock.tsx"), "utf8");
-    const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+    const cssSource = readAppStyles();
     expect(editorSource).not.toContain("ManuscriptNotes");
     expect(editorSource).not.toContain("manuscript-note-body");
     expect(dockSource).not.toContain("ManuscriptNotes");

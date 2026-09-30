@@ -336,7 +336,7 @@ export function Studio() {
   };
 
   return (
-    <div className="studio-root" ref={rootRef} data-theme={theme} data-focus={focus ? "1" : "0"}>
+    <div className="studio-root" ref={rootRef} data-focus={focus ? "1" : "0"}>
       <header className="studio-topbar">
         <button className="wordmark wordmark-button" onClick={goProjects} title={FE15.myWorks}>
           <span className="mark">ATL<b>A</b>S</span>

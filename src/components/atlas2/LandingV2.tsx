@@ -79,7 +79,7 @@ export default function Landing({
   };
 
   return (
-    <div className="landing-page-v2" data-theme={theme} data-scroll-container>
+    <div className="landing-page-v2" data-scroll-container>
       {isDesktop && <CustomCursor />}
       <a className="skip-link" href="#landing-main">본문으로 건너뛰기</a>
 

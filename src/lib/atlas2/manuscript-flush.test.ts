@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readAppStyles } from "./test-helpers/styles";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +21,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const workspaceSource = readFileSync(join(here, "../../components/atlas2/ManuscriptEditor.tsx"), "utf8");
 const clientSource = readFileSync(join(here, "../../components/atlas2/client.ts"), "utf8");
-const cssSource = readFileSync(join(here, "../../app/globals.css"), "utf8");
+const cssSource = readAppStyles();
 
 describe("manuscript hide flush", () => {
   it("flushes only when dirty and the page is actually hiding", () => {
