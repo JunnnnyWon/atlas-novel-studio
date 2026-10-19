@@ -84,7 +84,11 @@ export function suggestManuscriptTitles(
   if (leading) {
     const workTitle = workTitleFromPreamble(leading.preamble);
     return {
-      suggestedProjectTitle: preferSpacedTitle(workTitle, fromFilename.project) || firstLine || "새 작품",
+      // The first line is the episode heading itself when there is no preamble;
+      // never offer "제 1화" as the work title.
+      suggestedProjectTitle: preferSpacedTitle(workTitle, fromFilename.project)
+        || (leading.preamble ? firstLine : "")
+        || "새 작품",
       suggestedChapterTitle: leading.label || fromFilename.chapter || "1화",
       suggestionSource: "chapter-heading",
     };

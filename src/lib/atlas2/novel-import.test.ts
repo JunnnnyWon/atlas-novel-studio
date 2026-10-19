@@ -171,6 +171,16 @@ describe("hwpxXmlToText", () => {
   });
 });
 
+describe("suggestManuscriptTitles when the file starts with the heading", () => {
+  it("does not use the episode heading as the work title", () => {
+    expect(suggestManuscriptTitles("1화_10화.hwpx", "제 1화\n\n쾅쾅쾅!", "hwpx")).toMatchObject({
+      suggestedProjectTitle: "새 작품",
+      suggestedChapterTitle: "1화",
+    });
+    expect(suggestManuscriptTitles("헌터의 집_1화.hwpx", "제 1화\n\n쾅쾅쾅!", "hwpx").suggestedProjectTitle).toBe("헌터의 집");
+  });
+});
+
 describe("hwpxXmlToText structure", () => {
   it("keeps line breaks and tabs inside a paragraph", () => {
     const xml = '<hp:p><hp:run><hp:t>첫 줄<hp:lineBreak/>둘째 줄<hp:tab width="4000"/>탭 뒤</hp:t></hp:run></hp:p>';
