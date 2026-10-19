@@ -421,7 +421,7 @@ export function ProjectManager({
                     className="field"
                     value={manuscript}
                     onChange={(e) => { setManuscript(e.target.value); clearFiles(); }}
-                    placeholder="이미 쓴 원고를 그대로 붙여넣으세요. 여러 화가 이어져 있으면 회차로 나눕니다."
+                    placeholder="이미 쓴 원고 한 화를 붙여넣으세요. 붙여넣은 원고는 회차 하나로 저장됩니다."
                     aria-label="원고 붙여넣기"
                     disabled={hasFiles}
                   />
@@ -435,7 +435,7 @@ export function ProjectManager({
                   onReject={(message) => { setPreviewState("error"); setPreviewError(`원고 ${message}`); }}
                   state={previewState}
                   title="원고 파일 가져오기"
-                  detail="TXT · Markdown · Word · PDF · HWPX. 최대 50개, 파일명 순서대로 회차가 됩니다."
+                  detail="TXT · Markdown · Word · PDF · HWPX. 한 화씩 파일로 올려 주세요. 최대 50개, 파일명 순서대로 회차가 됩니다."
                   disabled={!!busy}
                 >
                   {preview && (
@@ -444,7 +444,7 @@ export function ProjectManager({
                       <span>
                         {manuscriptFiles.length > 1
                           ? `전체 ${(manuscriptFiles.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)}MB`
-                          : `${preview.characterCount.toLocaleString("ko-KR")}자${preview.chapterCount && preview.chapterCount > 1 ? ` · ${preview.chapterCount}개 회차로 나눔` : ""}`}
+                          : `${preview.characterCount.toLocaleString("ko-KR")}자 · 회차 1개`}
                       </span>
                       {preview.warnings.map((warning) => <span key={warning} className="file-preview-warn">{warning}</span>)}
                       <button type="button" className="text-command" onClick={clearFiles}>다른 파일 고르기</button>

@@ -12,6 +12,7 @@ import {
   filterChapters,
 } from "@/lib/atlas2/chapter-workflow";
 import { chapterDeleteConfirmMessage, nextChapterIdAfterDelete } from "@/lib/atlas2/studio-copy";
+import { ONE_FILE_ONE_CHAPTER_GUIDE } from "@/lib/atlas2/manuscript-formats";
 import { BatchImporter } from "./BatchImporter";
 import { client } from "./client";
 import { useConfirm } from "./Confirm";
@@ -284,7 +285,7 @@ export function ChapterList({
       {importerOpen && (
         <Dialog
           title="파일로 회차 추가"
-          description="파일 하나가 회차 하나가 됩니다. 한 파일에 여러 화가 있으면 회차로 나눕니다."
+          description={ONE_FILE_ONE_CHAPTER_GUIDE}
           size="lg"
           onClose={() => setImporterOpen(false)}
         >

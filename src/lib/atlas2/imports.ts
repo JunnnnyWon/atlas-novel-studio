@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { runExtract } from "./ai";
 import { inferGenre } from "./engine";
-import { chaptersFromManuscript, extractFailureMessage } from "./novel-import";
+import { extractFailureMessage } from "./novel-import";
 import { manuscriptFormatError } from "./manuscript-formats";
 import { attachSourceLifecycle } from "./source-lifecycle";
 import { atlas2Database, atlas2DataDir, getProject, internalUserId, newId, withAtlas2User } from "./store";
@@ -27,7 +27,6 @@ export type ImportItemInput = {
   contentType?: string;
   sha256: string;
   order: number;
-  keepWhole?: boolean;
   forceDuplicate?: boolean;
 };
 export type ImportItem = {
@@ -128,11 +127,11 @@ export async function createImportBatch(projectId: string, externalUserId: strin
       const itemId = newId("item");
       await client.query(
         `INSERT INTO atlas2_import_items
-         (id, batch_id, project_id, item_order, filename, title, size_bytes, content_type, sha256, force_duplicate, keep_whole)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, LOWER($9), $10, $11)`,
+         (id, batch_id, project_id, item_order, filename, title, size_bytes, content_type, sha256, force_duplicate)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, LOWER($9), $10)`,
         [itemId, batchId, projectId, item.order, item.filename.slice(0, 255),
           (item.title || item.filename.replace(/\.[^.]+$/, "")).trim().slice(0, 120), item.size,
-          item.contentType || "application/octet-stream", item.sha256, Boolean(item.forceDuplicate), Boolean(item.keepWhole)],
+          item.contentType || "application/octet-stream", item.sha256, Boolean(item.forceDuplicate)],
       );
     }
   });
@@ -399,29 +398,26 @@ async function importClaimedItem(item: Record<string, unknown>) {
     if (!reserved.rowCount) throw new Error("배치에서 추출할 수 있는 본문은 총 500만 자까지입니다.");
     let targetId: string;
     if (item.destination === "manuscript") {
+      // One file is one chapter. The writer-edited title wins; a heading or
+      // filename such as "제3화 만남" is used only when no title was given.
       const suggestion = suggestManuscriptTitles(String(item.filename), text, extracted.kind);
       const inferredChapter = suggestion.suggestionSource === "markdown-heading"
         || suggestion.suggestionSource === "chapter-heading"
         || (suggestion.suggestionSource === "filename" && suggestion.suggestedChapterTitle !== "1화");
-      const fallbackTitle = String(inferredChapter ? suggestion.suggestedChapterTitle : item.title || suggestion.suggestedChapterTitle).slice(0, 120);
-      const chapters = item.keep_whole
-        ? [{ title: String(item.title || fallbackTitle).slice(0, 120), content: text }]
-        : chaptersFromManuscript(text, fallbackTitle);
-      if (chapters.some((chapter) => (chapter.content || "").length > MAX_MANUSCRIPT_CHARS)) {
-        throw new Error("한 회차 원고는 50만 자까지입니다.");
-      }
+      const stem = String(item.filename).replace(/\.[^.]+$/, "");
+      const untouchedTitles = new Set([stem.trim(), stem.replace(/[_-]+/g, " ").trim()]);
+      const writerTitle = String(item.title || "").trim();
+      const chapterTitle = (writerTitle && !untouchedTitles.has(writerTitle))
+        ? writerTitle
+        : inferredChapter ? suggestion.suggestedChapterTitle : (writerTitle || suggestion.suggestedChapterTitle);
       const prior = await client.query(`SELECT COUNT(*)::integer AS value FROM atlas_manuscript_chapters WHERE project_id = $1`, [item.project_id]);
       const order = await client.query(`SELECT COALESCE(MAX(chapter_order), -1) + 1 AS value FROM atlas_manuscript_chapters WHERE project_id = $1`, [item.project_id]);
-      let nextOrder = Number(order.rows[0].value);
-      const chapterIds: string[] = [];
-      for (const chapter of chapters) {
-        const chapterId = newId("chapter");
-        chapterIds.push(chapterId);
-        await client.query(`INSERT INTO atlas_manuscript_chapters
-          (id, project_id, title, chapter_order, content, version, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, 1, NOW(), NOW())`, [chapterId, item.project_id, chapter.title.slice(0, 120), nextOrder, chapter.content]);
-        nextOrder += 1;
-      }
+      const chapterId = newId("chapter");
+      await client.query(`INSERT INTO atlas_manuscript_chapters
+        (id, project_id, title, chapter_order, content, version, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 1, NOW(), NOW())`,
+      [chapterId, item.project_id, chapterTitle.slice(0, 120) || "새 회차", Number(order.rows[0].value), text]);
+      const chapterIds = [chapterId];
       targetId = encodeImportTargetIds(chapterIds);
       if (Number(prior.rows[0].value) === 0) {
         await refreshProjectIdentity(client, String(item.project_id), String(item.filename), text, suggestion);

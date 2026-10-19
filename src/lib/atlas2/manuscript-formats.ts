@@ -12,9 +12,16 @@ export function isLegacyHwpFilename(filename: string): boolean {
   return /\.hwp$/i.test(filename) && !/\.hwpx$/i.test(filename);
 }
 
+/** Shown wherever a legacy binary .hwp file is rejected. */
+export const HWP_SAVE_AS_HWPX_GUIDE =
+  "HWP 파일은 바로 읽을 수 없습니다. 한글에서 [파일 → 다른 이름으로 저장]을 열고 파일 형식을 'HWPX'로 골라 저장한 뒤 올려 주세요.";
+
+/** One file is stored as one chapter. Shared by every import entry point. */
+export const ONE_FILE_ONE_CHAPTER_GUIDE = "파일 하나가 회차 하나가 됩니다. 한 화씩 파일로 나눠 올려 주세요.";
+
 export function manuscriptFormatError(filename?: string): string {
   if (filename && isLegacyHwpFilename(filename)) {
-    return `${filename}: HWP는 PDF 또는 HWPX로 저장한 뒤 올려 주세요.`;
+    return `${filename}: ${HWP_SAVE_AS_HWPX_GUIDE}`;
   }
   const prefix = filename ? `${filename}: ` : "";
   return `${prefix}${MANUSCRIPT_FORMAT_LABEL}만 지원합니다.`;

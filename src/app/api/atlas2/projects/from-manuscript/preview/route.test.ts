@@ -25,7 +25,7 @@ describe("POST /api/atlas2/projects/from-manuscript/preview", () => {
 
   it("rejects unsupported files before project creation", async () => {
     const form = new FormData();
-    form.append("file", new File(["hwp"], "draft.hwp", { type: "application/octet-stream" }));
+    form.append("file", new File(["bin"], "draft.exe", { type: "application/octet-stream" }));
     const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript/preview", { method: "POST", body: form }));
 
     expect(response.status).toBe(400);
@@ -50,17 +50,26 @@ describe("POST /api/atlas2/projects/from-manuscript/preview", () => {
     });
   });
 
-  it("warns when pasted text contains several 화 headings", async () => {
+  it("keeps pasted text with several 화 headings as one chapter and asks for one episode per file", async () => {
     const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: "1화\n도현이 검을 들었다.\n2화\n청운관 도포였다." }),
+      body: JSON.stringify({ content: "제1화 시작\n도현이 검을 들었다.\n[2화]\n청운관 도포였다." }),
     }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.chapterCount).toBe(2);
-    expect(body.suggestedChapterTitle).toBe("1화");
-    expect(body.warnings.some((warning: string) => warning.includes("2개 회차"))).toBe(true);
+    expect(body.chapterCount).toBe(1);
+    expect(body.suggestedChapterTitle).toBe("1화 시작");
+    expect(body.warnings.some((warning: string) => warning.includes("2개") && warning.includes("한 화씩"))).toBe(true);
+  });
+
+  it("tells writers how to save a legacy HWP file as HWPX", async () => {
+    const form = new FormData();
+    form.append("file", new File(["hwp"], "draft.hwp", { type: "application/octet-stream" }));
+    const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript/preview", { method: "POST", body: form }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("다른 이름으로 저장") });
   });
 });

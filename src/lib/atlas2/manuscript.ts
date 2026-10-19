@@ -11,6 +11,7 @@ import type {
   Project,
 } from "./types";
 import { isChapterWorkflowStatus, normalizeChapterWorkflow } from "./chapter-workflow";
+import { parseEpisodeHeading } from "./episode-headings";
 
 const MAX_REVISIONS_PER_CHAPTER = 20;
 
@@ -151,4 +152,79 @@ export function mergeAdjacentChapters(project: Project, keepId: string, dropId: 
   const deleted = softDeleteChapter(project, second.id);
   if (!deleted.ok) return { ok: false, reason: "not-found" };
   return { ok: true, chapter: first };
+}
+
+export type SplitChapterFailure = "not-found" | "version-conflict" | "invalid-position" | "empty-part";
+
+function blockText(block: unknown): string {
+  return plainTextFromTipTapJson({ type: "doc", content: [block] });
+}
+
+/**
+ * Split one live chapter into two at a top-level block boundary chosen by the
+ * writer. Blocks before `blockIndex` stay in the chapter; the rest become a new
+ * chapter right after it. If the first moved block is an episode heading line
+ * ("2화", "제2화 만남", "[2화]"), it becomes the new chapter's title and is
+ * removed from the body so the title is not duplicated.
+ */
+export function splitChapterAt(project: Project, input: {
+  chapterId: string;
+  baseVersion: number;
+  blockIndex: number;
+  title?: string;
+}): { ok: true; chapter: ManuscriptChapter; created: ManuscriptChapter } | { ok: false; reason: SplitChapterFailure } {
+  const chapter = findChapter(project, input.chapterId);
+  if (!chapter) return { ok: false, reason: "not-found" };
+  if (chapter.version !== input.baseVersion) return { ok: false, reason: "version-conflict" };
+
+  const doc = chapter.contentRich && chapter.contentRich.type === "doc"
+    ? chapter.contentRich
+    : plainTextToTipTapDoc(chapter.content || "");
+  const blocks = Array.isArray(doc.content) ? doc.content : [];
+  const index = Math.trunc(input.blockIndex);
+  if (!Number.isFinite(input.blockIndex) || index < 1 || index >= blocks.length) {
+    return { ok: false, reason: "invalid-position" };
+  }
+
+  const head = blocks.slice(0, index);
+  let tail = blocks.slice(index);
+  const headingTitle = parseEpisodeHeading(blockText(tail[0]));
+  if (headingTitle) tail = tail.slice(1);
+
+  const headDoc: ManuscriptRichContent = { ...doc, type: "doc", content: head };
+  const tailDoc: ManuscriptRichContent = { ...doc, type: "doc", content: tail.length ? tail : [{ type: "paragraph" }] };
+  const headText = plainTextFromTipTapJson(headDoc);
+  const tailText = plainTextFromTipTapJson(tailDoc);
+  if (!headText.trim() || !tailText.trim()) return { ok: false, reason: "empty-part" };
+
+  appendManuscriptRevision(project, chapter, "manual");
+  const now = Date.now();
+  chapter.contentRich = headDoc;
+  chapter.content = headText;
+  chapter.version += 1;
+  chapter.updatedAt = now;
+
+  const requestedTitle = (input.title || "").trim();
+  const created: ManuscriptChapter = {
+    id: newId("chapter"),
+    title: (requestedTitle || headingTitle || `${visibleNumber(project, chapter) + 1}화`).slice(0, 120),
+    order: chapter.order + 1,
+    content: tailText,
+    contentRich: tailDoc,
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  for (const item of project.manuscripts) {
+    if (item.order > chapter.order) item.order += 1;
+  }
+  project.manuscripts.push(created);
+  project.manuscripts.sort((a, b) => a.order - b.order);
+  return { ok: true, chapter, created };
+}
+
+/** 1-based position of a chapter among live chapters, used for the default "N화" title. */
+function visibleNumber(project: Project, chapter: ManuscriptChapter): number {
+  const live = project.manuscripts.filter((item) => !item.deletedAt).sort((a, b) => a.order - b.order);
+  return live.findIndex((item) => item.id === chapter.id) + 1;
 }

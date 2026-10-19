@@ -50,7 +50,7 @@ describe("POST /api/atlas2/projects/from-manuscript", () => {
 
   it("rejects unsupported manuscript files", async () => {
     const form = new FormData();
-    form.append("file", new File(["binary"], "원고.hwp", { type: "application/octet-stream" }));
+    form.append("file", new File(["binary"], "원고.exe", { type: "application/octet-stream" }));
     const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript", { method: "POST", body: form }));
 
     expect(response.status).toBe(400);
@@ -58,7 +58,17 @@ describe("POST /api/atlas2/projects/from-manuscript", () => {
     expect(mocks.saveProject).not.toHaveBeenCalled();
   });
 
-  it("splits a pasted 1화-5화 manuscript into five chapters", async () => {
+  it("asks writers to re-save legacy HWP files as HWPX", async () => {
+    const form = new FormData();
+    form.append("file", new File(["binary"], "원고.hwp", { type: "application/octet-stream" }));
+    const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript", { method: "POST", body: form }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("다른 이름으로 저장") });
+    expect(mocks.saveProject).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pasted 1화-5화 manuscript whole as one chapter (no automatic splitting)", async () => {
     const content = ["1화", "도현이 마왕과 마주 섰다.", "2화", "청운관 문하생이었다.", "3화", "검을 찾았다.", "4화", "유진이 불렀다.", "5화", "검은 안개이다."].join("\n\n");
     const response = await POST(new Request("http://atlas.test/api/atlas2/projects/from-manuscript", {
       method: "POST",
@@ -68,8 +78,8 @@ describe("POST /api/atlas2/projects/from-manuscript", () => {
     const body = await response.json();
 
     expect(response.status).toBe(201);
-    expect(body.project.manuscripts.map((chapter: { title: string }) => chapter.title)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
-    expect(body.project.manuscripts[0].content).toContain("도현");
-    expect(body.project.manuscripts[0].content).not.toContain("화파 수련생");
+    expect(body.project.manuscripts).toHaveLength(1);
+    expect(body.project.manuscripts[0].title).toBe("5화");
+    expect(body.project.manuscripts[0].content).toBe(content);
   });
 });

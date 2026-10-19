@@ -52,7 +52,7 @@ export const LANDING_FAQS = [
   },
   {
     q: "어떤 파일을 넣을 수 있나요?",
-    a: "TXT, Markdown, Word, PDF, HWPX를 넣습니다. 붙여넣기도 같습니다. 한 파일에 여러 화가 있으면 회차로 나눕니다.",
+    a: "TXT, Markdown, Word, PDF, HWPX를 넣습니다. 붙여넣기도 됩니다. 파일 하나가 회차 하나가 되니 한 화씩 나눠 올려 주세요. HWP는 한글에서 HWPX로 저장해 올리면 됩니다.",
   },
   {
     q: "모델이 없어도 쓰나요?",

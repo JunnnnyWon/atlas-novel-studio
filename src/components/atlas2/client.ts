@@ -241,13 +241,12 @@ export const client = {
     destination: ImportDestination,
     files: File[],
     onProgress?: (done: number, total: number) => void,
-    options?: { titles?: string[]; forceDuplicate?: boolean; keepWhole?: boolean[] },
+    options?: { titles?: string[]; forceDuplicate?: boolean },
   ) => {
     const items = (await manifest(files)).map((item, index) => ({
       ...item,
       title: options?.titles?.[index] || item.title,
       forceDuplicate: options?.forceDuplicate,
-      keepWhole: options?.keepWhole?.[index],
     }));
     const created = await jsonFetch<{ batch: ImportBatch }>(`${BASE}/projects/${id}/import-batches`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ destination, items }),
@@ -403,6 +402,16 @@ export const client = {
     jsonFetch<{ project: Project; chapter: { id: string; version: number; updatedAt: number } }>(
       `${BASE}/projects/${id}/manuscripts/${chapterId}/merge`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ withChapterId }) },
+    ),
+
+  splitChapter: (id: string, chapterId: string, input: { baseVersion: number; blockIndex: number; title?: string }) =>
+    jsonFetch<{
+      project: Project;
+      chapter: { id: string; version: number; updatedAt: number };
+      created: { id: string; title: string; order: number };
+    }>(
+      `${BASE}/projects/${id}/manuscripts/${chapterId}/split`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
     ),
 
   patchReviewIssue: (id: string, input: { reviewId: string; issueId: string; resolution: "open" | "ignored" | "resolved" | "reported" }) =>

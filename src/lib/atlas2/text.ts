@@ -1,11 +1,12 @@
 // Text utilities: stable short hashes, sentence-level evidence spans,
 // and best-effort file extraction (txt / md / docx / pdf / hwpx).
 
-import { inflateRawSync } from "node:zlib";
 import {
+  extractDocxText,
   extractHwpxText,
   extractPdfText,
-  splitWebNovelChapters,
+  leadingEpisodeHeading,
+  workTitleFromPreamble,
 } from "./novel-import";
 import type { SourceKind } from "./types";
 
@@ -14,50 +15,6 @@ export { extractFailureMessage } from "./novel-import";
 export { buildSource, makeSpans, shortHash, sourceOrdinalFromId } from "./spans";
 
 // --- File extraction ---------------------------------------------------------
-
-type ZipEntry = { name: string; body: Buffer };
-
-/** Minimal zip reader supporting stored + deflate entries (enough for .docx). */
-function readZip(buffer: Buffer): ZipEntry[] {
-  const entries: ZipEntry[] = [];
-  let offset = 0;
-  while (offset + 4 <= buffer.length) {
-    const sig = buffer.readUInt32LE(offset);
-    if (sig !== 0x04034b50) break; // stop at first non-local-file header
-    const method = buffer.readUInt16LE(offset + 8);
-    const compSize = buffer.readUInt32LE(offset + 18);
-    const nameLen = buffer.readUInt16LE(offset + 26);
-    const extraLen = buffer.readUInt16LE(offset + 28);
-    const nameStart = offset + 30;
-    const name = buffer.toString("utf8", nameStart, nameStart + nameLen);
-    const dataStart = nameStart + nameLen + extraLen;
-    const compressed = buffer.subarray(dataStart, dataStart + compSize);
-    try {
-      const body = method === 0 ? Buffer.from(compressed) : inflateRawSync(compressed);
-      entries.push({ name, body });
-    } catch {
-      // skip unreadable entry
-    }
-    offset = dataStart + compSize;
-    // If sizes were in a data descriptor (compSize 0), we cannot safely continue.
-    if (compSize === 0) break;
-  }
-  return entries;
-}
-
-function stripXml(xml: string): string {
-  return xml
-    .replace(/<\/w:p>/g, "\n")
-    .replace(/<w:tab\/>/g, "\t")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
 
 export type ExtractResult =
   | { ok: true; kind: SourceKind; text: string }
@@ -115,7 +72,7 @@ export function suggestManuscriptTitles(
   const heading2 = lines.find((line) => /^##\s+\S/.test(line));
   const fromFilename = filenameSuggestions(filename);
   const firstLine = cleanSuggestedTitle(lines[0] || "", 60);
-  const split = splitWebNovelChapters(text);
+  const leading = leadingEpisodeHeading(text);
 
   if ((kind === "md" || /\.(md|markdown)$/i.test(filename)) && (heading1 || heading2)) {
     return {
@@ -124,10 +81,11 @@ export function suggestManuscriptTitles(
       suggestionSource: "markdown-heading",
     };
   }
-  if (split.foundHeadings || split.workTitle) {
+  if (leading) {
+    const workTitle = workTitleFromPreamble(leading.preamble);
     return {
-      suggestedProjectTitle: preferSpacedTitle(split.workTitle, fromFilename.project) || firstLine || "새 작품",
-      suggestedChapterTitle: split.chapters[0]?.title || fromFilename.chapter || "1화",
+      suggestedProjectTitle: preferSpacedTitle(workTitle, fromFilename.project) || firstLine || "새 작품",
+      suggestedChapterTitle: leading.label || fromFilename.chapter || "1화",
       suggestionSource: "chapter-heading",
     };
   }
@@ -159,24 +117,22 @@ export function suggestManuscriptTitles(
   };
 }
 
+/** UTF-8 text without the byte-order mark some Windows editors prepend. */
+function utf8Text(buffer: Buffer): string {
+  return buffer.toString("utf8").replace(/^\uFEFF/, "");
+}
+
 export function extractFile(filename: string, buffer: Buffer): ExtractResult {
   const lower = filename.toLowerCase();
-  if (lower.endsWith(".txt")) return { ok: true, kind: "txt", text: buffer.toString("utf8") };
+  if (lower.endsWith(".txt")) return { ok: true, kind: "txt", text: utf8Text(buffer) };
   if (lower.endsWith(".md") || lower.endsWith(".markdown"))
-    return { ok: true, kind: "md", text: buffer.toString("utf8") };
-  if (lower.endsWith(".docx")) {
-    const entries = readZip(buffer);
-    const doc = entries.find((e) => e.name === "word/document.xml");
-    if (!doc) return { ok: false, reason: "docx-no-document-xml" };
-    const text = stripXml(doc.body.toString("utf8"));
-    if (!text.trim()) return { ok: false, reason: "docx-empty" };
-    return { ok: true, kind: "docx", text };
-  }
+    return { ok: true, kind: "md", text: utf8Text(buffer) };
+  if (lower.endsWith(".docx")) return extractDocxText(buffer);
   if (lower.endsWith(".hwpx")) return extractHwpxText(buffer);
   if (lower.endsWith(".hwp")) return { ok: false, reason: "unsupported-hwp" };
   if (lower.endsWith(".pdf")) return extractPdfText(buffer);
   // Fallback: treat as UTF-8 text.
-  const text = buffer.toString("utf8");
+  const text = utf8Text(buffer);
   if (/�/.test(text.slice(0, 200))) return { ok: false, reason: "not-text" };
   return { ok: true, kind: "txt", text };
 }

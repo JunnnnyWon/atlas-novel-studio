@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client, type ImportBatch, type ImportDestination } from "./client";
 import type { Project } from "@/lib/atlas2/types";
-import { isManuscriptFilename, manuscriptFormatError } from "@/lib/atlas2/manuscript-formats";
+import { isManuscriptFilename, manuscriptFormatError, ONE_FILE_ONE_CHAPTER_GUIDE } from "@/lib/atlas2/manuscript-formats";
 import { FileDropzone } from "./FileDropzone";
 
 const BATCH_STATUS_LABEL: Record<string, string> = {
@@ -23,7 +23,6 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
   const inputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [fileTitles, setFileTitles] = useState<string[]>([]);
-  const [keepWhole, setKeepWhole] = useState<boolean[]>([]);
   const [forceDuplicate, setForceDuplicate] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState("");
   const [dragging, setDragging] = useState<number | null>(null);
@@ -72,7 +71,6 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
     if (unsupported) { setError(manuscriptFormatError(unsupported.name)); return; }
     setFiles(sorted);
     setFileTitles(sorted.map((file) => file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim()));
-    setKeepWhole(sorted.map(() => false));
     const names = new Map<string, number>();
     for (const file of sorted) names.set(`${file.name}:${file.size}`, (names.get(`${file.name}:${file.size}`) || 0) + 1);
     const dupes = [...names.values()].some((count) => count > 1);
@@ -91,7 +89,6 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
     };
     setFiles((current) => move(current));
     setFileTitles((current) => move(current));
-    setKeepWhole((current) => move(current));
   };
 
   const upload = async (analyzeAfter: boolean) => {
@@ -103,11 +100,10 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
         destination,
         files,
         (done, total) => setProgress({ done, total }),
-        { titles: fileTitles, forceDuplicate, keepWhole },
+        { titles: fileTitles, forceDuplicate },
       );
       setFiles([]);
       setFileTitles([]);
-      setKeepWhole([]);
       if (inputRef.current) inputRef.current.value = "";
       flash(`${progress.total || files.length}개 파일을 저장 대기열에 넣었습니다.`);
       await refresh();
@@ -134,7 +130,9 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
       )}
       {!readOnly && <FileDropzone inputRef={inputRef} onFiles={selectFiles} onReject={setError}
         multiple compact disabled={uploading} state={error ? "error" : uploading ? "loading" : files.length ? "ready" : "idle"}
-        title={destination === "manuscript" ? "원고 파일을 끌어 놓으세요" : "자료 파일을 끌어 놓으세요"} detail="TXT · Markdown · Word · PDF · HWPX, 최대 50개·200MB. 한 파일에 여러 화가 있으면 회차로 나눕니다.">
+        title={destination === "manuscript" ? "원고 파일을 끌어 놓으세요" : "자료 파일을 끌어 놓으세요"} detail={destination === "manuscript"
+          ? `TXT · Markdown · Word · PDF · HWPX, 최대 50개·200MB. ${ONE_FILE_ONE_CHAPTER_GUIDE}`
+          : "TXT · Markdown · Word · PDF · HWPX, 최대 50개·200MB."}>
         {files.length > 0 && <div className="file-preview"><b>{files.length}개 선택됨</b><span>{(files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)}MB · 파일명 자연 순서</span></div>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </FileDropzone>}
@@ -151,13 +149,11 @@ export function BatchImporter({ project, setProject, destination, readOnly, flas
                 {file.name}
               </span>
               <div>
-                <label><input type="checkbox" checked={Boolean(keepWhole[index])} onChange={(event) => setKeepWhole((current) => current.map((value, valueIndex) => valueIndex === index ? event.target.checked : value))} />한 회차로 유지</label>
                 <button className="icon-command" title="위로 이동" onClick={() => moveFile(index, -1)} disabled={index === 0}>↑</button>
                 <button className="icon-command" title="아래로 이동" onClick={() => moveFile(index, 1)} disabled={index === files.length - 1}>↓</button>
                 <button className="icon-command danger" title="목록에서 빼기" onClick={() => {
                   setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
                   setFileTitles((current) => current.filter((_, itemIndex) => itemIndex !== index));
-                  setKeepWhole((current) => current.filter((_, itemIndex) => itemIndex !== index));
                 }}>×</button>
               </div>
             </div>

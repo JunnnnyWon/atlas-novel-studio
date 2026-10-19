@@ -34,6 +34,8 @@ import {
   type SearchHighlight,
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
+import { parseEpisodeHeading } from "@/lib/atlas2/episode-headings";
+import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice } from "./studio-shared";
 import { replaceAllPreservingMarks } from "@/lib/atlas2/manuscript-replace";
@@ -46,6 +48,7 @@ import {
   putLocalChapterSnapshot,
 } from "@/lib/atlas2/local-recovery";
 import { ConflictDialog, type ConflictSides } from "./ConflictDialog";
+import { useConfirm } from "./Confirm";
 import { FE15 } from "@/lib/atlas2/studio-copy";
 import { locateExcerpt } from "@/lib/atlas2/excerpt-locate";
 import type { ReviewIssue } from "@/lib/atlas2/types";
@@ -344,12 +347,14 @@ function ManuscriptToolbar({
   findOpen,
   onToggleFind,
   onOpenHistory,
+  onSplitHere,
 }: {
   editor: Editor | null;
   readOnly: boolean;
   findOpen: boolean;
   onToggleFind: () => void;
   onOpenHistory: () => void;
+  onSplitHere: () => void;
 }) {
   if (!editor) return <div className="manuscript-toolbar-host" />;
   const mark = (name: "bold" | "italic" | "underline" | "strike", label: string, glyph: string, shortcut: string, run: () => void) => (
@@ -419,6 +424,17 @@ function ManuscriptToolbar({
           <button type="button" className="icon-command" aria-pressed={findOpen} aria-label="찾기 및 바꾸기" title="찾기 및 바꾸기 (⌘F)" onClick={onToggleFind}>
             <Icon name="search" />
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost toolbar-split"
+              data-testid="split-chapter-here"
+              onClick={onSplitHere}
+              title="커서가 있는 문단부터 끝까지를 새 회차로 나눕니다"
+            >
+              여기서 회차 나누기
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-ghost toolbar-history" onClick={onOpenHistory} title="버전 기록 (저장: ⌘S)">
             <Icon name="history" />
             <span>버전 기록</span>
@@ -560,6 +576,7 @@ export function ManuscriptEditor({
   project,
   setProject,
   chapterId,
+  onChapterChange,
   onAddChapter,
   busy,
   setBusy,
@@ -620,6 +637,8 @@ export function ManuscriptEditor({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [composing, setComposing] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [splitNoticeDismissed, setSplitNoticeDismissed] = useState<string | null>(null);
+  const confirm = useConfirm();
   const [issueResolution, setIssueResolution] = useState<Record<string, ReviewIssue["resolution"]>>({});
   const [applyUndo, setApplyUndo] = useState<{
     from: number;
@@ -1193,6 +1212,70 @@ export function ManuscriptEditor({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Top-level blocks that look like episode headings ("2화", "제3화 만남", "[4화]").
+  // A chapter holding two or more is probably several episodes in one file.
+  const episodeHeadingBlocks = useMemo(() => {
+    const found: { index: number; label: string }[] = [];
+    if (!editor || editor.isDestroyed) return found;
+    editor.state.doc.forEach((node, _offset, index) => {
+      const label = parseEpisodeHeading(node.textContent);
+      if (label) found.push({ index, label });
+    });
+    return found;
+    // `content` changes on every edit and drives the recount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor, content]);
+  const nextSplitHeading = episodeHeadingBlocks.find((heading) => heading.index >= 1) || null;
+  const showSplitNotice = !readOnly && Boolean(active) && episodeHeadingBlocks.length >= 2
+    && Boolean(nextSplitHeading) && splitNoticeDismissed !== activeId;
+
+  const splitAtBlock = async (blockIndex: number) => {
+    if (!editor || !active || readOnly || busy) return;
+    const blockCount = editor.state.doc.childCount;
+    if (blockIndex < 1 || blockIndex >= blockCount) {
+      flash("회차 첫 문단에서는 나눌 수 없습니다. 새 회차가 시작될 문단에 커서를 두세요.", true);
+      return;
+    }
+    const firstLine = editor.state.doc.child(blockIndex).textContent.trim();
+    const heading = parseEpisodeHeading(firstLine);
+    const preview = firstLine.length > 30 ? `${firstLine.slice(0, 30)}…` : firstLine || "빈 문단";
+    const ok = await confirm({
+      title: "회차 나누기",
+      body: `“${preview}” 문단부터 끝까지를 ${heading ? `새 회차 “${heading}”` : "바로 다음 새 회차"}로 옮깁니다. `
+        + "나누기 전 원고는 버전 기록에 남습니다.",
+      confirmLabel: "나누기",
+    });
+    if (!ok) return;
+    if (dirtyRef.current && !(await saveNow())) return;
+    setBusy("회차 나누는 중");
+    try {
+      const response = await client.splitChapter(project.id, active.id, { baseVersion: versionRef.current, blockIndex });
+      const [kept, created] = await Promise.all([
+        client.getChapter(project.id, active.id),
+        client.getChapter(project.id, response.created.id),
+      ]);
+      await deleteLocalChapterSnapshot(project.id, active.id);
+      dirtyRef.current = false;
+      loadChapter(kept.chapter);
+      setProject(mergeLoadedChapter(
+        mergeLoadedChapter(mergeProjectMetadata(project, response.project), kept.chapter, false),
+        created.chapter,
+        false,
+      ));
+      flash(`“${response.created.title}” 회차로 나눴습니다.`);
+      onChapterChange(response.created.id);
+    } catch (error) {
+      flash((error as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const splitHere = () => {
+    if (!editor) return;
+    void splitAtBlock(editor.state.selection.$from.index(0));
+  };
+
   const lastAnalyzed = Boolean(active?.lastAnalyzedRevisionId);
   const assistStale = Boolean(
     assist?.snapshot
@@ -1335,6 +1418,7 @@ export function ManuscriptEditor({
               findOpen={findOpen}
               onToggleFind={() => setFindOpen((value) => !value)}
               onOpenHistory={() => setHistoryOpen(true)}
+              onSplitHere={splitHere}
             />
             {findOpen && (
               <FindReplaceBar
@@ -1350,6 +1434,28 @@ export function ManuscriptEditor({
               />
             )}
             <div className="manuscript-editor-scroll">
+              {showSplitNotice && nextSplitHeading && (
+                <div className="inline-warning split-notice" role="status" data-testid="split-notice">
+                  <span>
+                    이 회차 안에 회차 제목 줄이 {episodeHeadingBlocks.length}개 있습니다. Atlas는 파일 하나를 회차 하나로 저장하니,
+                    여러 화가 들어 있다면 나눠 주세요.
+                  </span>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="split-at-next-heading"
+                      disabled={Boolean(busy)}
+                      onClick={() => void splitAtBlock(nextSplitHeading.index)}
+                    >
+                      “{nextSplitHeading.label}”부터 새 회차로 나누기
+                    </button>
+                    <button type="button" className="text-command" onClick={() => setSplitNoticeDismissed(activeId)}>
+                      그대로 두기
+                    </button>
+                  </div>
+                </div>
+              )}
               {openIssues.length > 0 && (
                 <details className="issue-strip">
                   <summary>

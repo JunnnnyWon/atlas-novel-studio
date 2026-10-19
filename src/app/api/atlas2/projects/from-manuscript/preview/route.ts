@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Actor } from "@/lib/atlas2/access";
 import { manuscriptFormatError } from "@/lib/atlas2/manuscript-formats";
-import { extractFailureMessage, manuscriptPreviewWarnings, splitWebNovelChapters } from "@/lib/atlas2/novel-import";
+import { extractFailureMessage, manuscriptPreviewWarnings } from "@/lib/atlas2/novel-import";
 import {
   extractFile,
   MANUSCRIPT_FILE_PATTERN,
@@ -28,15 +28,14 @@ export async function POST(request: Request) {
     if (content.length > MAX_MANUSCRIPT_CHARS) {
       return NextResponse.json({ error: "원고 한 파일은 50만 자까지 저장할 수 있습니다." }, { status: 413 });
     }
-    const split = splitWebNovelChapters(content);
     return NextResponse.json({
       kind: "txt",
       filename: "붙여넣은 원고",
       size: Buffer.byteLength(content, "utf8"),
       characterCount: content.length,
-      chapterCount: Math.max(split.chapters.length, 1),
+      chapterCount: 1,
       ...suggestManuscriptTitles("", content, "txt"),
-      warnings: manuscriptPreviewWarnings("txt", split),
+      warnings: manuscriptPreviewWarnings("txt", content),
     });
   }
 
@@ -47,7 +46,7 @@ export async function POST(request: Request) {
   }
   const file = files[0];
   if (!MANUSCRIPT_FILE_PATTERN.test(file.name)) {
-    return NextResponse.json({ error: manuscriptFormatError() }, { status: 400 });
+    return NextResponse.json({ error: manuscriptFormatError(file.name) }, { status: 400 });
   }
   const extracted = extractFile(file.name, Buffer.from(await file.arrayBuffer()));
   if (!extracted.ok) {
@@ -59,15 +58,14 @@ export async function POST(request: Request) {
   if (extracted.text.length > MAX_MANUSCRIPT_CHARS) {
     return NextResponse.json({ error: "원고 한 파일은 50만 자까지 저장할 수 있습니다." }, { status: 413 });
   }
-  const split = splitWebNovelChapters(extracted.text);
   const suggestions = suggestManuscriptTitles(file.name, extracted.text, extracted.kind);
   return NextResponse.json({
     kind: extracted.kind,
     filename: file.name,
     size: file.size,
     characterCount: extracted.text.length,
-    chapterCount: Math.max(split.chapters.length, 1),
+    chapterCount: 1,
     ...suggestions,
-    warnings: manuscriptPreviewWarnings(extracted.kind, split),
+    warnings: manuscriptPreviewWarnings(extracted.kind, extracted.text),
   });
 }
