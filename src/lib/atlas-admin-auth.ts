@@ -6,7 +6,7 @@ import {
   unauthorizedAtlasResponse,
 } from "./atlas-auth";
 import { requireAtlas2Actor } from "./atlas2/access";
-import { atlas2UserProfile } from "./atlas2/store";
+import { atlas2Database, hasAtlas2Postgres } from "./atlas2/store";
 
 type AuthEnv = Record<string, string | undefined>;
 
@@ -20,24 +20,54 @@ function currentEnv(): AuthEnv {
   return typeof process === "undefined" ? {} : process.env;
 }
 
+/** The only sign-in provider allowed into the admin console. */
+export const PLATFORM_ADMIN_PROVIDER = "google";
+
+/** Admin allowlist: email addresses only. Entries without "@" are ignored. */
 export function parsePlatformAdmins(env: AuthEnv = currentEnv()): string[] {
   return (env.ATLAS_PLATFORM_ADMINS ?? "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+    .filter((item) => item.includes("@"));
 }
 
-export function isPlatformAdminIdentity(input: {
-  userId?: string;
-  email?: string | null;
-  profileId?: string;
-}, env: AuthEnv = currentEnv()): boolean {
+export type PlatformAdminIdentity = {
+  provider: string | null;
+  email: string | null;
+  emailVerified: boolean;
+};
+
+/** A platform admin is a Google account whose verified email is on the allowlist. */
+export function isPlatformAdminIdentity(input: PlatformAdminIdentity, env: AuthEnv = currentEnv()): boolean {
   const allow = parsePlatformAdmins(env);
   if (allow.length === 0) return false;
-  const candidates = [input.email, input.userId, input.profileId]
-    .map((value) => value?.trim().toLowerCase())
-    .filter((value): value is string => Boolean(value));
-  return candidates.some((value) => allow.includes(value));
+  if (input.provider !== PLATFORM_ADMIN_PROVIDER || !input.emailVerified) return false;
+  const email = input.email?.trim().toLowerCase();
+  return Boolean(email && allow.includes(email));
+}
+
+export type AdminIdentityRecord = PlatformAdminIdentity & { displayName: string | null };
+export type AdminIdentityLookup = (providerSubject: string) => Promise<AdminIdentityRecord | null>;
+
+let lookupOverride: AdminIdentityLookup | undefined;
+
+export function setAdminIdentityLookupForTests(lookup?: AdminIdentityLookup) {
+  lookupOverride = lookup;
+}
+
+/** Reads the Google account behind a session subject. Other providers never match. */
+export async function lookupGoogleIdentity(providerSubject: string): Promise<AdminIdentityRecord | null> {
+  if (lookupOverride) return lookupOverride(providerSubject);
+  if (!hasAtlas2Postgres()) return null;
+  const result = await (await atlas2Database()).query<{ email: string | null; email_verified: boolean; display_name: string | null }>(
+    `SELECT email, email_verified, display_name FROM atlas_users
+     WHERE provider_subject = $1 AND oidc_provider = $2
+     LIMIT 1`,
+    [providerSubject, PLATFORM_ADMIN_PROVIDER],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return { provider: PLATFORM_ADMIN_PROVIDER, email: row.email, emailVerified: row.email_verified === true, displayName: row.display_name };
 }
 
 function tokensEqual(left: string, right: string) {
@@ -65,7 +95,11 @@ export function forbiddenAdminResponse(message = "플랫폼 운영자 권한이 
   return NextResponse.json({ error: "forbidden", reason: message }, { status: 403 });
 }
 
-export async function requirePlatformAdmin(request: Request, env: AuthEnv = currentEnv()): Promise<
+export async function requirePlatformAdmin(
+  request: Request,
+  env: AuthEnv = currentEnv(),
+  lookup: AdminIdentityLookup = lookupGoogleIdentity,
+): Promise<
   { ok: true; actor: PlatformAdminActor } | { ok: false; response: NextResponse }
 > {
   if (atlasAuthMode(env) !== "session") {
@@ -78,21 +112,17 @@ export async function requirePlatformAdmin(request: Request, env: AuthEnv = curr
   const actor = await requireAtlas2Actor(request);
   if (!actor.ok) return actor;
 
-  const profile = await atlas2UserProfile(actor.actor.userId);
-  if (!isPlatformAdminIdentity({
-    userId: actor.actor.userId,
-    email: profile.email,
-    profileId: profile.id,
-  }, env)) {
-    return { ok: false, response: forbiddenAdminResponse() };
+  const identity = await lookup(actor.actor.userId);
+  if (!identity || !isPlatformAdminIdentity(identity, env)) {
+    return { ok: false, response: forbiddenAdminResponse("관리자 Google 계정으로 로그인해야 합니다.") };
   }
 
   return {
     ok: true,
     actor: {
       userId: actor.actor.userId,
-      email: profile.email,
-      displayName: profile.displayName,
+      email: identity.email,
+      displayName: identity.displayName,
     },
   };
 }

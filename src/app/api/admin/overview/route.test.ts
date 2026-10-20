@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { signAtlasSessionToken } from "@/lib/atlas-auth";
+import { setAdminIdentityLookupForTests } from "@/lib/atlas-admin-auth";
 import { setAdminQueryForTests } from "@/lib/atlas-admin-store";
 import { GET as overviewGet } from "./route";
 
@@ -8,6 +9,8 @@ const original = {
   secrets: process.env.ATLAS_SESSION_SECRETS,
   admins: process.env.ATLAS_PLATFORM_ADMINS,
 };
+
+setAdminIdentityLookupForTests(async (sub) => (sub === "ops-user" ? { provider: "google", email: "ops@x.com", emailVerified: true, displayName: "운영자" } : null));
 
 afterEach(() => {
   restore("ATLAS_PROJECT_ACCESS_MODE", original.mode);
@@ -24,7 +27,7 @@ function restore(name: string, value: string | undefined) {
 function adminRequest(path = "http://atlas.test/api/admin/overview") {
   process.env.ATLAS_PROJECT_ACCESS_MODE = "session";
   process.env.ATLAS_SESSION_SECRETS = "current:admin-test-secret";
-  process.env.ATLAS_PLATFORM_ADMINS = "ops-user";
+  process.env.ATLAS_PLATFORM_ADMINS = "ops@x.com";
   const token = signAtlasSessionToken({
     sid: "sid-1",
     sub: "ops-user",
@@ -38,7 +41,7 @@ describe("admin overview API", () => {
   it("returns 403 without a platform admin session", async () => {
     process.env.ATLAS_PROJECT_ACCESS_MODE = "session";
     process.env.ATLAS_SESSION_SECRETS = "current:admin-test-secret";
-    process.env.ATLAS_PLATFORM_ADMINS = "ops-user";
+    process.env.ATLAS_PLATFORM_ADMINS = "ops@x.com";
     const response = await overviewGet(new Request("http://atlas.test/api/admin/overview"));
     expect(response.status).toBe(401);
   });

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { completeOidcCallback } from "@/lib/atlas-oidc";
+import { buildOidcClearCookie, completeOidcCallback, readOidcReturnPath } from "@/lib/atlas-oidc";
 
 export async function GET(request: Request) {
   const result = await completeOidcCallback({
@@ -20,9 +20,10 @@ export async function GET(request: Request) {
   const response = new NextResponse(null, {
     status: 307,
     headers: {
-      Location: result.redirectTo
+      Location: readOidcReturnPath(request) ?? result.redirectTo
     }
   });
+  response.headers.append("Set-Cookie", buildOidcClearCookie("atlas_oidc_next", process.env));
   response.headers.append("Set-Cookie", result.setCookie);
   result.clearCookies.forEach((cookie) => response.headers.append("Set-Cookie", cookie));
   return response;
