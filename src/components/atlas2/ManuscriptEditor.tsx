@@ -1269,6 +1269,40 @@ export function ManuscriptEditor({
     }
   };
 
+  /** Split at every episode heading after the opening one, in one save. */
+  const splitAllAtHeadings = async () => {
+    if (!editor || !active || readOnly || busy) return;
+    const targets = episodeHeadingBlocks.targets;
+    if (!targets.length) return;
+    const labels = targets.map((target) => target.label);
+    const shown = labels.length > 6 ? `${labels.slice(0, 6).join(", ")} 외 ${labels.length - 6}개` : labels.join(", ");
+    const ok = await confirm({
+      title: "회차 한꺼번에 나누기",
+      body: `제목 줄 ${targets.length}개(${shown})를 기준으로 이 회차를 ${targets.length + 1}개 회차로 나눕니다. `
+        + "각 제목 줄은 새 회차 제목이 됩니다. 나누기 전 원고는 버전 기록에 남습니다.",
+      confirmLabel: `${targets.length + 1}개 회차로 나누기`,
+    });
+    if (!ok) return;
+    if (dirtyRef.current && !(await saveNow())) return;
+    setBusy("회차 나누는 중");
+    try {
+      const response = await client.splitChapter(project.id, active.id, {
+        baseVersion: versionRef.current,
+        blockIndexes: targets.map((target) => target.index),
+      });
+      const kept = await client.getChapter(project.id, active.id);
+      await deleteLocalChapterSnapshot(project.id, active.id);
+      dirtyRef.current = false;
+      loadChapter(kept.chapter);
+      setProject(mergeLoadedChapter(mergeProjectMetadata(project, response.project), kept.chapter, false));
+      flash(`${response.createdAll.length + 1}개 회차로 나눴습니다 (${response.createdAll.map((item) => item.title).join(", ")}).`);
+    } catch (error) {
+      flash((error as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const splitHere = () => {
     if (!editor) return;
     void splitAtBlock(editor.state.selection.$from.index(0));
@@ -1439,6 +1473,17 @@ export function ManuscriptEditor({
                     여러 화가 들어 있다면 나눠 주세요.
                   </span>
                   <div className="btn-row">
+                    {episodeHeadingBlocks.targets.length >= 2 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        data-testid="split-all-headings"
+                        disabled={Boolean(busy)}
+                        onClick={() => void splitAllAtHeadings()}
+                      >
+                        {episodeHeadingBlocks.targets.length + 1}개 회차로 한꺼번에 나누기
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"

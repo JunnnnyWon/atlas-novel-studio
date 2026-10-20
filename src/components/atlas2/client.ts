@@ -404,11 +404,12 @@ export const client = {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ withChapterId }) },
     ),
 
-  splitChapter: (id: string, chapterId: string, input: { baseVersion: number; blockIndex: number; title?: string }) =>
+  splitChapter: (id: string, chapterId: string, input: { baseVersion: number; blockIndex?: number; blockIndexes?: number[]; title?: string }) =>
     jsonFetch<{
       project: Project;
       chapter: { id: string; version: number; updatedAt: number };
       created: { id: string; title: string; order: number };
+      createdAll: Array<{ id: string; title: string; order: number }>;
     }>(
       `${BASE}/projects/${id}/manuscripts/${chapterId}/split`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },

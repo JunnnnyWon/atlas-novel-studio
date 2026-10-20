@@ -163,18 +163,19 @@ function blockText(block: unknown): string {
 }
 
 /**
- * Split one live chapter into two at a top-level block boundary chosen by the
- * writer. Blocks before `blockIndex` stay in the chapter; the rest become a new
- * chapter right after it. If the first moved block is an episode heading line
- * ("2화", "제2화 만남", "[2화]"), it becomes the new chapter's title and is
- * removed from the body so the title is not duplicated.
+ * Split one live chapter at top-level block boundaries chosen by the writer.
+ * Blocks before the first index stay in the chapter; each later range becomes
+ * a new chapter, in order, right after it. If a range starts with an episode
+ * heading line ("2화", "제2화 만남", "[2화]"), that line becomes the new
+ * chapter's title and is removed from its body so the title is not duplicated.
+ * One revision of the original text is kept, so the whole split can be undone.
  */
-export function splitChapterAt(project: Project, input: {
+export function splitChapterAtMany(project: Project, input: {
   chapterId: string;
   baseVersion: number;
-  blockIndex: number;
-  title?: string;
-}): { ok: true; chapter: ManuscriptChapter; created: ManuscriptChapter } | { ok: false; reason: SplitChapterFailure } {
+  blockIndexes: number[];
+  titles?: string[];
+}): { ok: true; chapter: ManuscriptChapter; created: ManuscriptChapter[] } | { ok: false; reason: SplitChapterFailure } {
   const chapter = findChapter(project, input.chapterId);
   if (!chapter) return { ok: false, reason: "not-found" };
   if (chapter.version !== input.baseVersion) return { ok: false, reason: "version-conflict" };
@@ -183,21 +184,23 @@ export function splitChapterAt(project: Project, input: {
     ? chapter.contentRich
     : plainTextToTipTapDoc(chapter.content || "");
   const blocks = Array.isArray(doc.content) ? doc.content : [];
-  const index = Math.trunc(input.blockIndex);
-  if (!Number.isFinite(input.blockIndex) || index < 1 || index >= blocks.length) {
+  const indexes = Array.from(new Set(input.blockIndexes.map((value) => Math.trunc(value)))).sort((a, b) => a - b);
+  if (!indexes.length || indexes.length > 200 || input.blockIndexes.some((value) => !Number.isFinite(value))
+    || indexes[0] < 1 || indexes[indexes.length - 1] >= blocks.length) {
     return { ok: false, reason: "invalid-position" };
   }
 
-  const head = blocks.slice(0, index);
-  let tail = blocks.slice(index);
-  const headingTitle = parseEpisodeHeading(blockText(tail[0]));
-  if (headingTitle) tail = tail.slice(1);
-
-  const headDoc: ManuscriptRichContent = { ...doc, type: "doc", content: head };
-  const tailDoc: ManuscriptRichContent = { ...doc, type: "doc", content: tail.length ? tail : [{ type: "paragraph" }] };
+  const headDoc: ManuscriptRichContent = { ...doc, type: "doc", content: blocks.slice(0, indexes[0]) };
   const headText = plainTextFromTipTapJson(headDoc);
-  const tailText = plainTextFromTipTapJson(tailDoc);
-  if (!headText.trim() || !tailText.trim()) return { ok: false, reason: "empty-part" };
+  if (!headText.trim()) return { ok: false, reason: "empty-part" };
+  const parts = indexes.map((start, index) => {
+    let range = blocks.slice(start, indexes[index + 1] ?? blocks.length);
+    const headingTitle = parseEpisodeHeading(blockText(range[0]));
+    if (headingTitle) range = range.slice(1);
+    const partDoc: ManuscriptRichContent = { ...doc, type: "doc", content: range.length ? range : [{ type: "paragraph" }] };
+    return { doc: partDoc, text: plainTextFromTipTapJson(partDoc), headingTitle };
+  });
+  if (parts.some((part) => !part.text.trim())) return { ok: false, reason: "empty-part" };
 
   appendManuscriptRevision(project, chapter, "manual");
   const now = Date.now();
@@ -206,23 +209,39 @@ export function splitChapterAt(project: Project, input: {
   chapter.version += 1;
   chapter.updatedAt = now;
 
-  const requestedTitle = (input.title || "").trim();
-  const created: ManuscriptChapter = {
+  const baseNumber = visibleNumber(project, chapter);
+  const created = parts.map((part, index): ManuscriptChapter => ({
     id: newId("chapter"),
-    title: (requestedTitle || headingTitle || `${visibleNumber(project, chapter) + 1}화`).slice(0, 120),
-    order: chapter.order + 1,
-    content: tailText,
-    contentRich: tailDoc,
+    title: ((input.titles?.[index] || "").trim() || part.headingTitle || `${baseNumber + index + 1}화`).slice(0, 120),
+    order: chapter.order + index + 1,
+    content: part.text,
+    contentRich: part.doc,
     version: 1,
     createdAt: now,
     updatedAt: now,
-  };
+  }));
   for (const item of project.manuscripts) {
-    if (item.order > chapter.order) item.order += 1;
+    if (item.order > chapter.order) item.order += created.length;
   }
-  project.manuscripts.push(created);
+  project.manuscripts.push(...created);
   project.manuscripts.sort((a, b) => a.order - b.order);
   return { ok: true, chapter, created };
+}
+
+/** Split one chapter in two at a single block boundary. */
+export function splitChapterAt(project: Project, input: {
+  chapterId: string;
+  baseVersion: number;
+  blockIndex: number;
+  title?: string;
+}): { ok: true; chapter: ManuscriptChapter; created: ManuscriptChapter } | { ok: false; reason: SplitChapterFailure } {
+  const result = splitChapterAtMany(project, {
+    chapterId: input.chapterId,
+    baseVersion: input.baseVersion,
+    blockIndexes: [input.blockIndex],
+    titles: input.title ? [input.title] : undefined,
+  });
+  return result.ok ? { ok: true, chapter: result.chapter, created: result.created[0] } : result;
 }
 
 /** 1-based position of a chapter among live chapters, used for the default "N화" title. */

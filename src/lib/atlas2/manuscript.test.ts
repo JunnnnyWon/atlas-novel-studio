@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendManuscriptRevision, splitChapterAt, updateChapter } from "./manuscript";
+import { appendManuscriptRevision, splitChapterAt, splitChapterAtMany, updateChapter } from "./manuscript";
 import { normalizeProject } from "./store";
 import type { ManuscriptChapter, Project } from "./types";
 
@@ -169,5 +169,29 @@ describe("updateChapter reorder", () => {
     const result = updateChapter({ project, chapterId: "c", baseVersion: 1, order: 0 });
     expect(result.ok && result.chapter.order).toBe(0);
     expect(project.manuscripts.map((item) => [item.id, item.order])).toEqual([["c", 0], ["a", 1], ["b", 2]]);
+  });
+});
+
+describe("splitChapterAtMany", () => {
+  it("splits at every heading in one save and keeps one revision", () => {
+    const lines = ["1화", "첫 회차 본문.", "제 2 화", "둘째 본문.", "[3화] 귀환", "셋째 본문.", "4화", "넷째 본문."];
+    const first = { ...chapter("chapter-a", 0), content: lines.join("\n") };
+    const project = makeProject([first, { ...chapter("chapter-z", 1), title: "다음" }]);
+    const result = splitChapterAtMany(project, { chapterId: "chapter-a", baseVersion: 1, blockIndexes: [6, 2, 4] });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.chapter.content).toBe("1화\n첫 회차 본문.");
+    expect(result.created.map((item) => [item.title, item.content, item.order])).toEqual([
+      ["2화", "둘째 본문.", 1], ["3화 귀환", "셋째 본문.", 2], ["4화", "넷째 본문.", 3],
+    ]);
+    expect(project.manuscripts.find((item) => item.id === "chapter-z")?.order).toBe(4);
+    expect(project.manuscriptRevisions.filter((item) => item.chapterId === "chapter-a")).toHaveLength(1);
+  });
+
+  it("refuses when any part would be empty and changes nothing", () => {
+    const project = makeProject([{ ...chapter("chapter-a", 0), content: "본문\n2화\n3화\n셋째" }]);
+    expect(splitChapterAtMany(project, { chapterId: "chapter-a", baseVersion: 1, blockIndexes: [1, 2] })).toEqual({ ok: false, reason: "empty-part" });
+    expect(project.manuscripts).toHaveLength(1);
+    expect(project.manuscriptRevisions).toEqual([]);
   });
 });
