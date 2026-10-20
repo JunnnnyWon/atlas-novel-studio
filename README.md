@@ -293,7 +293,7 @@ This starts `pgvector/pgvector:pg16` on `localhost:54329`, applies every SQL fil
 - `ATLAS_RETRIEVAL_MODE=postgres`
 - `ATLAS_VECTOR_RETRIEVAL_MODE=pgvector`
 
-If `env` includes `DEEPSEEK_API_KEY`, project genesis and fast extraction/classification routes use `deepseek-v4-flash` by default. Flash routes run in non-thinking mode to keep local QA calls low-cost and avoid empty final content when token caps are tight. `ATLAS_MODEL_MAX_TOKENS` caps routed model requests and defaults to `900`.
+If `env` includes `DEEPSEEK_API_KEY`, project genesis and fast extraction/classification routes use `deepseek-flash` by default. Flash routes run in non-thinking mode to keep local QA calls low-cost and avoid empty final content when token caps are tight. `ATLAS_MODEL_MAX_TOKENS` caps routed model requests and defaults to `900`.
 
 Reset the local QA database with:
 

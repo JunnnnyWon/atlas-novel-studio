@@ -2,65 +2,20 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inflateRawSync } from "node:zlib";
+import { HWP_SAVE_AS_HWPX_GUIDE } from "./manuscript-formats";
 import type { SourceKind } from "./types";
+import { decodeXmlEntities, readZip } from "./zip";
 
 export type NovelExtractResult =
   | { ok: true; kind: SourceKind; text: string }
   | { ok: false; reason: string };
 
-export type WebNovelChapter = { title: string; content: string };
-
-export type SplitWebNovel = {
-  workTitle: string;
-  preamble: string;
-  chapters: WebNovelChapter[];
-  foundHeadings: boolean;
-};
-
-const CHAPTER_HEADING = /^#?\s*\d+\s*화\s*$/;
-const CHAPTER_SPLIT = /(?:^|\n)[ \t]*#?[ \t]*(\d+)[ \t]*화[ \t]*(?:\n|$)/g;
+/** Strict `N화` line used only to keep PDF reflow from gluing a heading onto prose. */
+const PDF_CHAPTER_LINE = /^#?\s*\d+\s*화\s*$/;
 const SENTENCE_END = /(?:[.!?…]|[다요까죠네]\s*[.!?]|[”’"'」])\s*$/;
 const NEW_BLOCK = /^(?:#?\s*\d+\s*화\s*$|\[SYSTEM\]|[“"『「]|[-–—]\s|▶|\d+\.\s)/;
-const AUTHOR_CODE = /^\d{6,}\s*\/\s*\S/;
 
-type ZipEntry = { name: string; body: Buffer };
-
-function readZip(buffer: Buffer): ZipEntry[] {
-  const entries: ZipEntry[] = [];
-  let offset = 0;
-  while (offset + 4 <= buffer.length) {
-    const sig = buffer.readUInt32LE(offset);
-    if (sig !== 0x04034b50) break;
-    const method = buffer.readUInt16LE(offset + 8);
-    const compSize = buffer.readUInt32LE(offset + 18);
-    const nameLen = buffer.readUInt16LE(offset + 26);
-    const extraLen = buffer.readUInt16LE(offset + 28);
-    const nameStart = offset + 30;
-    const name = buffer.toString("utf8", nameStart, nameStart + nameLen);
-    const dataStart = nameStart + nameLen + extraLen;
-    const compressed = buffer.subarray(dataStart, dataStart + compSize);
-    try {
-      const body = method === 0 ? Buffer.from(compressed) : inflateRawSync(compressed);
-      entries.push({ name, body });
-    } catch {
-      // skip unreadable entry
-    }
-    offset = dataStart + compSize;
-    if (compSize === 0) break;
-  }
-  return entries;
-}
-
-function unescapeXml(value: string): string {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/\u00a0/g, " ");
-}
+// --- PDF ---------------------------------------------------------------------
 
 function openAngle(value: string): boolean {
   return (value.match(/</g) || []).length > (value.match(/>/g) || []).length;
@@ -69,7 +24,7 @@ function openAngle(value: string): boolean {
 function isCompleteLine(line: string): boolean {
   const value = line.trim();
   if (!value) return true;
-  if (CHAPTER_HEADING.test(value)) return true;
+  if (PDF_CHAPTER_LINE.test(value)) return true;
   if (value.startsWith("<") && value.endsWith(">")) return true;
   if (openAngle(value)) return false;
   return SENTENCE_END.test(value);
@@ -109,7 +64,7 @@ export function repairPdfNovelText(text: string): string {
       buffer = line;
       continue;
     }
-    if (CHAPTER_HEADING.test(buffer) || CHAPTER_HEADING.test(line)) {
+    if (PDF_CHAPTER_LINE.test(buffer) || PDF_CHAPTER_LINE.test(line)) {
       flush();
       buffer = line;
       continue;
@@ -140,24 +95,154 @@ export function repairPdfNovelText(text: string): string {
     .trim();
 }
 
-export function hwpxXmlToText(xml: string): string {
+// --- XML text extraction (HWPX / DOCX) ---------------------------------------
+
+const XML_TOKEN = /<[^>]*>|[^<]+/g;
+
+function tagName(token: string): { name: string; closing: boolean; selfClosing: boolean } {
+  const match = token.match(/^<\s*(\/)?\s*([A-Za-z_][\w:.-]*)/);
+  if (!match) return { name: "", closing: false, selfClosing: false };
+  return { name: match[2].toLowerCase(), closing: Boolean(match[1]), selfClosing: /\/\s*>$/.test(token) };
+}
+
+function tidyParagraph(value: string): string {
+  // Keep leading indentation (writers indent with spaces); drop trailing blanks.
+  return value
+    .split("\n")
+    .map((line) => line.replace(/[ \u3000]+$/g, ""))
+    .join("\n")
+    .replace(/^\n+|\n+$/g, "");
+}
+
+type XmlTextDialect = {
+  paragraph: string;
+  /** Run container; break/tab/space markers only count inside it (DOCX also uses w:tab in tab stops). */
+  run: string;
+  text: string;
+  lineBreaks: Set<string>;
+  tabs: Set<string>;
+  spaces: Set<string>;
+  /** Containers whose content is not body text (headers, footers, footnotes, field codes, duplicates). */
+  skip: Set<string>;
+};
+
+const HWPX_DIALECT: XmlTextDialect = {
+  paragraph: "hp:p",
+  run: "hp:run",
+  text: "hp:t",
+  lineBreaks: new Set(["hp:linebreak"]),
+  tabs: new Set(["hp:tab"]),
+  spaces: new Set(["hp:fwspace", "hp:nbspace"]),
+  skip: new Set(["hp:header", "hp:footer", "hp:footnote", "hp:endnote"]),
+};
+
+const DOCX_DIALECT: XmlTextDialect = {
+  paragraph: "w:p",
+  run: "w:r",
+  text: "w:t",
+  lineBreaks: new Set(["w:br", "w:cr"]),
+  tabs: new Set(["w:tab"]),
+  spaces: new Set(),
+  // mc:fallback repeats text-box content already present in mc:choice.
+  skip: new Set(["w:instrtext", "w:deltext", "mc:fallback"]),
+};
+
+/**
+ * Walk XML tokens and emit one entry per paragraph. Nested paragraphs (table
+ * cells, text boxes) become their own paragraphs instead of being glued onto
+ * the outer one, and line breaks / tabs inside a paragraph are preserved.
+ */
+function xmlParagraphs(xml: string, dialect: XmlTextDialect): string[] {
   const paragraphs: string[] = [];
-  for (const block of xml.split(/<\/hp:p>/i)) {
-    const runs = Array.from(block.matchAll(/<hp:t\b[^>]*>([\s\S]*?)<\/hp:t>/gi));
-    const line = unescapeXml(runs.map((match) => match[1].replace(/<[^>]+>/g, "")).join("")).replace(/\s+/g, " ").trim();
-    if (line) paragraphs.push(line);
+  const stack: string[] = [];
+  let skipDepth = 0;
+  let inText = 0;
+  let inRun = 0;
+
+  const current = () => stack.length - 1;
+  const flushTop = () => {
+    if (!stack.length) return;
+    const value = tidyParagraph(stack[current()]);
+    if (value.trim()) paragraphs.push(value);
+    stack[current()] = "";
+  };
+  const append = (value: string) => {
+    if (!stack.length || skipDepth > 0) return;
+    stack[current()] += value;
+  };
+
+  for (const token of xml.match(XML_TOKEN) || []) {
+    if (token[0] !== "<") {
+      if (inText > 0) append(decodeXmlEntities(token).replace(/[\r\n]+/g, ""));
+      continue;
+    }
+    if (token.startsWith("<?") || token.startsWith("<!")) continue;
+    const { name, closing, selfClosing } = tagName(token);
+    if (!name) continue;
+
+    if (dialect.skip.has(name)) {
+      if (!selfClosing) skipDepth += closing ? -1 : 1;
+      if (skipDepth < 0) skipDepth = 0;
+      continue;
+    }
+    if (name === dialect.paragraph) {
+      if (closing) {
+        flushTop();
+        stack.pop();
+      } else if (!selfClosing) {
+        // A paragraph inside a paragraph (table cell, text box): emit what the
+        // outer paragraph collected so far, then collect the inner one alone.
+        if (skipDepth === 0) flushTop();
+        stack.push("");
+      }
+      continue;
+    }
+    if (name === dialect.text) {
+      if (!selfClosing) inText += closing ? -1 : 1;
+      if (inText < 0) inText = 0;
+      continue;
+    }
+    if (name === dialect.run) {
+      if (!selfClosing) inRun += closing ? -1 : 1;
+      if (inRun < 0) inRun = 0;
+      continue;
+    }
+    if (closing || inRun === 0) continue;
+    if (dialect.lineBreaks.has(name)) append("\n");
+    else if (dialect.tabs.has(name)) append("\t");
+    else if (dialect.spaces.has(name)) append(" ");
   }
-  return paragraphs.join("\n\n");
+  while (stack.length) {
+    flushTop();
+    stack.pop();
+  }
+  return paragraphs;
+}
+
+export function hwpxXmlToText(xml: string): string {
+  return xmlParagraphs(xml, HWPX_DIALECT).join("\n\n");
+}
+
+export function docxXmlToText(xml: string): string {
+  return xmlParagraphs(xml, DOCX_DIALECT).join("\n");
 }
 
 export function extractHwpxText(buffer: Buffer): NovelExtractResult {
   const sections = readZip(buffer)
-    .filter((entry) => /Contents\/section\d+\.xml$/i.test(entry.name))
+    .filter((entry) => /(^|\/)Contents\/section\d+\.xml$/i.test(entry.name))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!sections.length) return { ok: false, reason: "hwpx-no-section" };
   const text = sections.map((entry) => hwpxXmlToText(entry.body.toString("utf8"))).filter(Boolean).join("\n\n").trim();
   if (!text) return { ok: false, reason: "hwpx-empty" };
   return { ok: true, kind: "hwpx", text };
+}
+
+export function extractDocxText(buffer: Buffer): NovelExtractResult {
+  const doc = readZip(buffer).find((entry) => entry.name === "word/document.xml");
+  if (!doc) return { ok: false, reason: "docx-no-document-xml" };
+  const text = docxXmlToText(doc.body.toString("utf8")).trim();
+  if (!text) return { ok: false, reason: "docx-empty" };
+  return { ok: true, kind: "docx", text };
 }
 
 function pdfToTextCandidates(): string[] {
@@ -205,72 +290,16 @@ export function extractPdfText(buffer: Buffer): NovelExtractResult {
   }
 }
 
-function cleanWorkTitle(value: string): string {
-  return value
-    .replace(/[<>]/g, "")
-    .replace(/[.。]\s*$/, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120);
-}
-
-function workTitleFromPreamble(preamble: string): string {
-  const angle = preamble.match(/<([^>]+)>/);
-  if (angle) return cleanWorkTitle(angle[1]);
-  const line = preamble
-    .split(/\n+/)
-    .map((value) => value.trim())
-    .find((value) => value && !AUTHOR_CODE.test(value) && value.length >= 2 && value.length <= 80);
-  return line ? cleanWorkTitle(line) : "";
-}
-
-export function splitWebNovelChapters(text: string): SplitWebNovel {
-  const normalized = text.replace(/\r\n/g, "\n").trim();
-  if (!normalized) return { workTitle: "", preamble: "", chapters: [], foundHeadings: false };
-
-  CHAPTER_SPLIT.lastIndex = 0;
-  const matches = Array.from(normalized.matchAll(CHAPTER_SPLIT));
-  if (matches.length === 0) {
-    return { workTitle: "", preamble: "", chapters: [{ title: "1화", content: normalized }], foundHeadings: false };
-  }
-
-  const preamble = normalized.slice(0, matches[0].index ?? 0).trim();
-  const chapters: WebNovelChapter[] = [];
-  for (let index = 0; index < matches.length; index += 1) {
-    const match = matches[index];
-    const headingEnd = (match.index ?? 0) + match[0].length;
-    const nextStart = index + 1 < matches.length ? matches[index + 1].index ?? normalized.length : normalized.length;
-    const content = normalized.slice(headingEnd, nextStart).trim();
-    if (!content) continue;
-    chapters.push({ title: `${match[1]}화`, content });
-  }
-
-  return {
-    workTitle: workTitleFromPreamble(preamble),
-    preamble,
-    chapters: chapters.length ? chapters : [{ title: "1화", content: normalized }],
-    foundHeadings: true,
-  };
-}
-
-export function chaptersFromManuscript(text: string, fallbackTitle = "1화"): WebNovelChapter[] {
-  const split = splitWebNovelChapters(text);
-  if (split.chapters.length >= 2) return split.chapters;
-  const only = split.chapters[0];
-  if (!only) return [{ title: fallbackTitle, content: text.trim() }];
-  return [{ title: fallbackTitle || only.title, content: only.content || text.trim() }];
-}
-
-export function manuscriptPreviewWarnings(kind: SourceKind | undefined, split: SplitWebNovel): string[] {
-  const warnings: string[] = [];
-  if (split.chapters.length >= 2) {
-    warnings.push(`이 파일에서 ${split.chapters.length}개 회차(${split.chapters.map((chapter) => chapter.title).join(", ")})를 찾았습니다. 가져오면 회차로 나눕니다.`);
-  }
-  if (kind === "pdf") {
-    warnings.push("PDF는 줄바꿈이 조금 어색할 수 있습니다. 가능하면 HWPX를 올려 주세요.");
-  }
-  return warnings;
-}
+export {
+  findEpisodeHeadings,
+  leadingEpisodeHeading,
+  LONG_SINGLE_CHAPTER_CHARS,
+  manuscriptPreviewWarnings,
+  multiEpisodeNotice,
+  parseEpisodeHeading,
+  workTitleFromPreamble,
+  type EpisodeHeading,
+} from "./episode-headings";
 
 export function extractFailureMessage(reason: string): string {
   const messages: Record<string, string> = {
@@ -282,7 +311,7 @@ export function extractFailureMessage(reason: string): string {
     "pdf-empty": "PDF에서 원고 본문을 찾지 못했습니다.",
     "hwpx-no-section": "HWPX 문서 구조를 읽지 못했습니다.",
     "hwpx-empty": "HWPX에서 원고 본문을 찾지 못했습니다.",
-    "unsupported-hwp": "HWP는 PDF 또는 HWPX로 저장한 뒤 올려 주세요.",
+    "unsupported-hwp": HWP_SAVE_AS_HWPX_GUIDE,
     "unsupported-binary": "이 파일 형식은 지원하지 않습니다. TXT, MD, DOCX, PDF, HWPX를 올려 주세요.",
   };
   return messages[reason] || `원고 파일에서 텍스트를 읽지 못했습니다 (${reason}).`;

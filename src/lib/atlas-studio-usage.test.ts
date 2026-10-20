@@ -19,7 +19,7 @@ describe("studio LLM usage recording", () => {
       projectId: "proj_1",
       actorId: "google-user-1",
       provider: "deepseek",
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       usedFallback: false,
       failedAttemptCount: 0,
       latencyMs: 420,

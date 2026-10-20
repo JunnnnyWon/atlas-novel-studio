@@ -2,13 +2,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { extractFile, suggestManuscriptTitles } from "./text";
+import { buildZip } from "./test-helpers/zip-fixture";
 import {
-  chaptersFromManuscript,
+  docxXmlToText,
   extractHwpxText,
+  findEpisodeHeadings,
   hwpxXmlToText,
+  manuscriptPreviewWarnings,
+  multiEpisodeNotice,
+  parseEpisodeHeading,
   repairPdfNovelText,
   resolvePdfToTextBin,
-  splitWebNovelChapters,
 } from "./novel-import";
 
 const SYSTEM_PDFTOTEXT = `#1화
@@ -75,25 +79,59 @@ describe("repairPdfNovelText", () => {
   });
 });
 
-describe("splitWebNovelChapters", () => {
-  it("keeps preamble out of chapter 1 and splits 1화 through 5화", () => {
-    const split = splitWebNovelChapters(MAWANG_BODY);
-    expect(split.foundHeadings).toBe(true);
-    expect(split.workTitle).toBe("탑에서 만난 마왕과 함께 돌아왔다");
-    expect(split.chapters.map((chapter) => chapter.title)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
-    expect(split.chapters[0].content).toContain("도현이 마왕과 마주했다");
-    expect(split.chapters[0].content).not.toContain("홍길동");
-    expect(split.chapters[1].content).toContain("화파");
-    expect(split.chapters[4].content).toContain("검은 안개");
+describe("parseEpisodeHeading", () => {
+  it.each([
+    ["1화", "1화"],
+    ["# 1화", "1화"],
+    ["#1화", "1화"],
+    ["제1화", "1화"],
+    ["제 12 화", "12화"],
+    ["3화 만남", "3화 만남"],
+    ["3화 - 만남", "3화 만남"],
+    ["3화. 만남", "3화 만남"],
+    ["[4화]", "4화"],
+    ["【5화】 귀환", "5화 귀환"],
+    ["7회", "7회"],
+    ["EP.2", "EP.2"],
+    ["Episode 3 시작", "EP.3 시작"],
+    ["프롤로그", "프롤로그"],
+    ["외전 2", "외전 2"],
+  ])("recognises %s", (line, label) => {
+    expect(parseEpisodeHeading(line)).toBe(label);
   });
 
-  it("treats #1화 as a single episode heading", () => {
-    const split = splitWebNovelChapters(repairPdfNovelText(SYSTEM_PDFTOTEXT));
-    expect(split.foundHeadings).toBe(true);
-    expect(split.chapters).toHaveLength(1);
-    expect(split.chapters[0].title).toBe("1화");
-    expect(split.chapters[0].content).toContain("[SYSTEM]");
-    expect(split.chapters[0].content).not.toMatch(/^#?1화/);
+  it.each([
+    "3화 만에 끝났다.",
+    "3화에서 그는 검을 들었다",
+    "“1화부터 다시 봐.”",
+    "1화 그날 이후 나는 매일같이 같은 꿈을 꾸었고 그것은 아주 긴 이야기였다",
+    "그는 1화를 읽었다.",
+  ])("ignores prose: %s", (line) => {
+    expect(parseEpisodeHeading(line)).toBeNull();
+  });
+});
+
+describe("multi-episode notice (one file is one chapter)", () => {
+  it("warns when a file holds several episode headings in mixed formats", () => {
+    const text = "프롤로그\n서문\n\n제1화 시작\n본문\n\n[2화]\n본문\n\nEP.3\n본문";
+    expect(findEpisodeHeadings(text).map((heading) => heading.label)).toEqual(["프롤로그", "1화 시작", "2화", "EP.3"]);
+    const notice = multiEpisodeNotice(text);
+    expect(notice).toContain("4개");
+    expect(notice).toContain("한 화씩");
+    expect(notice).toContain("회차 나누기");
+  });
+
+  it("stays quiet for a single episode file", () => {
+    expect(multiEpisodeNotice("1화\n도현이 검을 들었다.")).toBeNull();
+    expect(manuscriptPreviewWarnings("hwpx", "1화\n도현이 검을 들었다.")).toEqual([]);
+  });
+
+  it("warns about very long single-heading files", () => {
+    expect(multiEpisodeNotice(`1화\n${"가".repeat(31_000)}`)).toContain("한 화 분량보다");
+  });
+
+  it("finds the five headings in the 홍길동 sample", () => {
+    expect(multiEpisodeNotice(MAWANG_BODY)).toContain("5개");
   });
 });
 
@@ -133,16 +171,87 @@ describe("hwpxXmlToText", () => {
   });
 });
 
+describe("suggestManuscriptTitles when the file starts with the heading", () => {
+  it("does not use the episode heading as the work title", () => {
+    expect(suggestManuscriptTitles("1화_10화.hwpx", "제 1화\n\n쾅쾅쾅!", "hwpx")).toMatchObject({
+      suggestedProjectTitle: "새 작품",
+      suggestedChapterTitle: "1화",
+    });
+    expect(suggestManuscriptTitles("헌터의 집_1화.hwpx", "제 1화\n\n쾅쾅쾅!", "hwpx").suggestedProjectTitle).toBe("헌터의 집");
+  });
+});
+
+describe("hwpxXmlToText structure", () => {
+  it("keeps line breaks and tabs inside a paragraph", () => {
+    const xml = '<hp:p><hp:run><hp:t>첫 줄<hp:lineBreak/>둘째 줄<hp:tab width="4000"/>탭 뒤</hp:t></hp:run></hp:p>';
+    expect(hwpxXmlToText(xml)).toBe("첫 줄\n둘째 줄\t탭 뒤");
+  });
+
+  it("emits table cells as separate paragraphs instead of gluing them onto the outer text", () => {
+    const xml = [
+      '<hp:p><hp:run><hp:t>표 앞 문장.</hp:t><hp:tbl><hp:tr>',
+      '<hp:tc><hp:subList><hp:p><hp:run><hp:t>이름</hp:t></hp:run></hp:p></hp:subList></hp:tc>',
+      '<hp:tc><hp:subList><hp:p><hp:run><hp:t>도현</hp:t></hp:run></hp:p></hp:subList></hp:tc>',
+      '</hp:tr></hp:tbl></hp:run></hp:p>',
+      '<hp:p><hp:run><hp:t>표 뒤 문장.</hp:t></hp:run></hp:p>',
+    ].join("");
+    expect(hwpxXmlToText(xml).split("\n\n")).toEqual(["표 앞 문장.", "이름", "도현", "표 뒤 문장."]);
+  });
+
+  it("drops page headers and footers but keeps body text", () => {
+    const xml = [
+      '<hp:p><hp:run><hp:ctrl><hp:header><hp:subList><hp:p><hp:run><hp:t>머리말 작품명</hp:t></hp:run></hp:p></hp:subList></hp:header></hp:ctrl>',
+      '<hp:t>본문 첫 문장.</hp:t></hp:run></hp:p>',
+    ].join("");
+    expect(hwpxXmlToText(xml)).toBe("본문 첫 문장.");
+  });
+
+  it("preserves leading indentation and multiple spaces", () => {
+    expect(hwpxXmlToText('<hp:p><hp:run><hp:t>  들여 쓴  문장</hp:t></hp:run></hp:p>')).toBe("  들여 쓴  문장");
+  });
+
+  it("reads every section from an HWPX whose zip uses directory entries and data descriptors", () => {
+    const section = (text: string) => `<hs:sec><hp:p><hp:run><hp:t>${text}</hp:t></hp:run></hp:p></hs:sec>`;
+    const zip = buildZip([
+      { name: "mimetype", body: "application/hwp+zip", method: 0 },
+      { name: "Contents/", method: 0 },
+      { name: "Contents/section0.xml", body: section("1화 본문"), dataDescriptor: true },
+      { name: "Contents/section1.xml", body: section("이어지는 본문") },
+    ]);
+    expect(extractHwpxText(zip)).toEqual({ ok: true, kind: "hwpx", text: "1화 본문\n\n이어지는 본문" });
+  });
+});
+
+describe("docxXmlToText", () => {
+  it("keeps w:br line breaks, run tabs and numeric entities, and skips tab stops and deleted text", () => {
+    const xml = [
+      '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>',
+      '<w:r><w:t>첫 줄</w:t><w:br/><w:t xml:space="preserve">둘째&#xA0;줄</w:t><w:tab/><w:t>탭</w:t></w:r>',
+      '<w:del><w:r><w:delText>지운 글</w:delText></w:r></w:del></w:p>',
+      '<w:p><w:r><w:t>&lt;제목&gt; &amp; 끝</w:t></w:r></w:p>',
+    ].join("");
+    expect(docxXmlToText(xml)).toBe("첫 줄\n둘째 줄\t탭\n<제목> & 끝");
+  });
+
+  it("extracts a .docx file through the shared zip reader", () => {
+    const zip = buildZip([
+      { name: "word/", method: 0 },
+      { name: "word/document.xml", body: '<w:document><w:body><w:p><w:r><w:t>원고 본문</w:t></w:r></w:p></w:body></w:document>', dataDescriptor: true },
+    ]);
+    expect(extractFile("draft.docx", zip)).toEqual({ ok: true, kind: "docx", text: "원고 본문" });
+  });
+});
+
 describe("real writer manuscripts", () => {
-  it.skipIf(!existsSync(REAL_HWPX))("extracts 홍길동 HWPX into five chapters", () => {
+  it.skipIf(!existsSync(REAL_HWPX))("extracts 홍길동 HWPX whole and flags its five episode headings", () => {
     const extracted = extractHwpxText(readFileSync(REAL_HWPX));
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
-    const chapters = chaptersFromManuscript(extracted.text);
-    expect(chapters.map((chapter) => chapter.title)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
+    expect(findEpisodeHeadings(extracted.text).map((heading) => heading.label)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
+    expect(multiEpisodeNotice(extracted.text)).toContain("5개");
     expect(extracted.text).toContain("<탑에서 만난 마왕과 함께 돌아왔다.>");
-    expect(chapters[0].content).toContain("도현");
-    expect(chapters[4].content).toMatch(/검은 안개/);
+    expect(extracted.text).toContain("도현");
+    expect(extracted.text).toMatch(/검은 안개/);
     expect(suggestManuscriptTitles("탑에서 만난 마왕과 함께 돌아왔다 5화.hwpx", extracted.text, "hwpx")).toMatchObject({
       suggestedProjectTitle: "탑에서 만난 마왕과 함께 돌아왔다",
       suggestedChapterTitle: "1화",
@@ -156,17 +265,14 @@ describe("real writer manuscripts", () => {
     expect(extracted.kind).toBe("pdf");
     expect(extracted.text).toContain("[SYSTEM] <루미나드 : 별빛 아카데미>");
     expect(extracted.text).toContain("통과했습니다!");
-    const chapters = chaptersFromManuscript(extracted.text);
-    expect(chapters).toHaveLength(1);
-    expect(chapters[0].title).toBe("1화");
+    expect(multiEpisodeNotice(extracted.text)).toBeNull();
   });
 
-  it.skipIf(!existsSync(REAL_MAWANG_PDF) || !resolvePdfToTextBin())("extracts 홍길동 PDF into five chapters when pdftotext is available", () => {
+  it.skipIf(!existsSync(REAL_MAWANG_PDF) || !resolvePdfToTextBin())("extracts 홍길동 PDF whole and flags its five episode headings", () => {
     const extracted = extractFile("탑에서 만난 마왕과 함께 돌아왔다 5화.pdf", readFileSync(REAL_MAWANG_PDF));
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
-    const chapters = chaptersFromManuscript(extracted.text);
-    expect(chapters.map((chapter) => chapter.title)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
-    expect(chapters[0].content.length).toBeGreaterThan(1000);
+    expect(findEpisodeHeadings(extracted.text).map((heading) => heading.label)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
+    expect(extracted.text.length).toBeGreaterThan(5000);
   });
 });

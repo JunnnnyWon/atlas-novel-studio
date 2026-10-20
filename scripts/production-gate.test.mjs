@@ -146,7 +146,7 @@ describe("production gate script", () => {
             totalCostUsd: 0.002,
             providers: [{
               provider: "deepseek",
-              model: "deepseek-v4-pro",
+              model: "deepseek-flash",
               runCount: 2,
               totalCostUsd: 0.002
             }]
@@ -167,14 +167,14 @@ describe("production gate script", () => {
               invoiceReady: true,
               lineItems: [{
                 provider: "deepseek",
-                model: "deepseek-v4-pro",
+                model: "deepseek-flash",
                 quantity: 2,
                 amountUsd: 0.002
               }]
             },
             providerLines: [{
               provider: "deepseek",
-              model: "deepseek-v4-pro",
+              model: "deepseek-flash",
               runCount: 2,
               totalCostUsd: 0.002
             }]
@@ -203,7 +203,7 @@ describe("production gate script", () => {
       return Response.json({
         modelRun: {
           provider: "deepseek",
-          model: "deepseek-v4-pro",
+          model: "deepseek-flash",
           usedFallback: false,
           telemetry: {
             latencyMs: 1234,
@@ -271,7 +271,7 @@ describe("production gate script", () => {
         totalCostUsd: 0.002,
         providerLines: [{
           provider: "deepseek",
-          model: "deepseek-v4-pro",
+          model: "deepseek-flash",
           runCount: 2
         }],
         paymentLedger: {

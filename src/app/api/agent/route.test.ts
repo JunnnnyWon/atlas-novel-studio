@@ -171,8 +171,8 @@ describe("agent API route", () => {
       usedFallback: true,
       route: {
         task: "global_planning",
-        primary: { provider: "gemini", model: "gemini-3.1-pro-preview" },
-        fallback: { provider: "deepseek", model: "deepseek-v4-flash" }
+        primary: { provider: "gemini", model: "gemini-3.8-flash" },
+        fallback: { provider: "deepseek", model: "deepseek-flash" }
       }
     });
     expect(result.modelRun.content).toBeUndefined();
@@ -348,8 +348,8 @@ describe("agent API route", () => {
       model: "atlas-local-deterministic",
       usedFallback: true,
       modelTask: "global_planning",
-      routePrimary: { provider: "gemini", model: "gemini-3.1-pro-preview" },
-      routeFallback: { provider: "deepseek", model: "deepseek-v4-flash" },
+      routePrimary: { provider: "gemini", model: "gemini-3.8-flash" },
+      routeFallback: { provider: "deepseek", model: "deepseek-flash" },
       outputKind: "context_packet",
       evidenceCount: 1,
       contextConfidence: "medium",

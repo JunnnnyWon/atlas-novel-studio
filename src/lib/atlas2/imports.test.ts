@@ -16,7 +16,7 @@ describe("Atlas2 batch import validation", () => {
   });
 
   it("rejects unsupported files, duplicate order, and malformed hashes", () => {
-    expect(() => validateImportItems([item(0, { filename: "원고.hwp" })])).toThrow("PDF 또는 HWPX");
+    expect(() => validateImportItems([item(0, { filename: "원고.hwp" })])).toThrow("다른 이름으로 저장");
     expect(validateImportItems([item(0, { filename: "원고.pdf" })])).toBe(10);
     expect(validateImportItems([item(0, { filename: "원고.hwpx" })])).toBe(10);
     expect(() => validateImportItems([item(0), item(0)])).toThrow("순서");

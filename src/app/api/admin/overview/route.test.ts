@@ -54,7 +54,7 @@ describe("admin overview API", () => {
       if (text.includes("FROM atlas_usage_events") && text.includes("GROUP BY provider")) {
         return { rows: [{
           provider: "deepseek",
-          model: "deepseek-v4-flash",
+          model: "deepseek-flash",
           run_count: "2",
           total_cost_usd: "0.04",
           fallback_run_count: "0",

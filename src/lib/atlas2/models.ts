@@ -1,10 +1,8 @@
 import type { ChatProvider } from "./types";
 import { readRepoEnv } from "./env-file";
 
-export const DEEPSEEK_FLASH_MODEL = "deepseek-v4-flash";
-export const DEEPSEEK_PRO_MODEL = "deepseek-v4-pro";
-export const GEMINI_FLASH_MODEL = "gemini-3.6-flash";
-export const GEMINI_PRO_MODEL = "gemini-3.1-pro-preview";
+export const DEEPSEEK_FLASH_MODEL = "deepseek-flash";
+export const GEMINI_FLASH_MODEL = "gemini-3.8-flash";
 export const SOLAR_PRO_MODEL = "solar-pro4";
 
 export const DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions";
@@ -33,9 +31,7 @@ export type ThinkingMode = "enabled" | "disabled";
 
 export type ChatModelId =
   | typeof DEEPSEEK_FLASH_MODEL
-  | typeof DEEPSEEK_PRO_MODEL
   | typeof GEMINI_FLASH_MODEL
-  | typeof GEMINI_PRO_MODEL
   | typeof SOLAR_PRO_MODEL;
 
 export type ChatModelDef = {
@@ -67,7 +63,7 @@ export const CHAT_MODELS: Record<ChatModelId, ChatModelDef> = {
   [DEEPSEEK_FLASH_MODEL]: {
     id: DEEPSEEK_FLASH_MODEL,
     provider: "deepseek",
-    label: "DeepSeek V4 Flash",
+    label: "DeepSeek Flash",
     endpoint: DEEPSEEK_CHAT_URL,
     apiKeyEnv: CHAT_KEY_ENV.deepseek,
     supportsJson: true,
@@ -75,32 +71,10 @@ export const CHAT_MODELS: Record<ChatModelId, ChatModelDef> = {
     supportsThinking: true,
     supportsReasoningEffort: false,
   },
-  [DEEPSEEK_PRO_MODEL]: {
-    id: DEEPSEEK_PRO_MODEL,
-    provider: "deepseek",
-    label: "DeepSeek V4 Pro",
-    endpoint: DEEPSEEK_CHAT_URL,
-    apiKeyEnv: CHAT_KEY_ENV.deepseek,
-    supportsJson: true,
-    omitTemperature: false,
-    supportsThinking: true,
-    supportsReasoningEffort: true,
-  },
   [GEMINI_FLASH_MODEL]: {
     id: GEMINI_FLASH_MODEL,
     provider: "gemini",
-    label: "Gemini 3.6 Flash",
-    endpoint: GEMINI_CHAT_URL,
-    apiKeyEnv: CHAT_KEY_ENV.gemini,
-    supportsJson: true,
-    omitTemperature: true,
-    supportsThinking: false,
-    supportsReasoningEffort: true,
-  },
-  [GEMINI_PRO_MODEL]: {
-    id: GEMINI_PRO_MODEL,
-    provider: "gemini",
-    label: "Gemini 3.1 Pro",
+    label: "Gemini 3.8 Flash",
     endpoint: GEMINI_CHAT_URL,
     apiKeyEnv: CHAT_KEY_ENV.gemini,
     supportsJson: true,
@@ -123,22 +97,21 @@ export const CHAT_MODELS: Record<ChatModelId, ChatModelDef> = {
 
 const geminiFlashLow: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "low" };
 const geminiFlashMedium: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "medium" };
-const geminiProHigh: ChatRouteStep = { model: GEMINI_PRO_MODEL, reasoningEffort: "high" };
+const geminiFlashHigh: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "high" };
 const solarPro: ChatRouteStep = { model: SOLAR_PRO_MODEL };
 const solarProCreative: ChatRouteStep = { model: SOLAR_PRO_MODEL };
 const deepseekFlash: ChatRouteStep = { model: DEEPSEEK_FLASH_MODEL, thinking: "disabled" };
-const deepseekPro: ChatRouteStep = { model: DEEPSEEK_PRO_MODEL, thinking: "enabled", reasoningEffort: "high" };
 
 function jsonStep(step: ChatRouteStep): ChatRouteStep {
   return { ...step, responseFormat: "json_object" };
 }
 
 export const STUDIO_TASK_CHAIN: Record<StudioChatTask, ChatRouteStep[]> = {
-  extract: [geminiFlashLow, deepseekFlash, deepseekPro],
+  extract: [geminiFlashLow, deepseekFlash],
   context: [solarPro, geminiFlashLow, deepseekFlash],
-  review: [geminiProHigh, deepseekPro, deepseekFlash],
-  overview: [geminiFlashMedium, geminiProHigh, deepseekPro, deepseekFlash],
-  genesis: [solarProCreative, geminiFlashLow, deepseekFlash, deepseekPro].map(jsonStep),
+  review: [geminiFlashHigh, deepseekFlash],
+  overview: [geminiFlashMedium, deepseekFlash],
+  genesis: [solarProCreative, geminiFlashLow, deepseekFlash].map(jsonStep),
   assist: [deepseekFlash, geminiFlashLow],
 };
 

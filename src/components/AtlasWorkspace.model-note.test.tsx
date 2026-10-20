@@ -39,14 +39,14 @@ describe("ModelNotePanel", () => {
       createElement(ModelNotePanel, {
         modelNote: {
           provider: "deepseek",
-          model: "deepseek-v4-flash",
+          model: "deepseek-flash",
           usedFallback: true,
           text: "검토 결과는 작가 승인 전까지 canon에 반영되지 않습니다."
         }
       })
     );
 
-    expect(html).toContain("deepseek/deepseek-v4-flash");
+    expect(html).toContain("deepseek/deepseek-flash");
     expect(html).toContain("fallback");
     expect(html).not.toContain("promptMessages");
     expect(html).not.toContain("apiKeyEnv");

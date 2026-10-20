@@ -43,7 +43,7 @@ describe("atlas agent harness", () => {
     expect(result.agent).toBe("continuity_review_agent");
     expect(result.canMutateCanon).toBe(false);
     expect(result.modelRun.route.primary.provider).toBe("gemini");
-    expect(result.modelRun.route.primary.model).toBe("gemini-3.1-pro-preview");
+    expect(result.modelRun.route.primary.model).toBe("gemini-3.8-flash");
     expect(result.output.kind).toBe("review_issues");
     expect(result.output.data).toEqual(
       expect.arrayContaining([
@@ -82,7 +82,7 @@ describe("atlas agent harness", () => {
     });
 
     expect(result.agent).toBe("scene_simulation_agent");
-    expect(result.modelRun.route.primary).toMatchObject({ provider: "gemini", model: "gemini-3.6-flash" });
+    expect(result.modelRun.route.primary).toMatchObject({ provider: "gemini", model: "gemini-3.8-flash" });
     expect(result.output.kind).toBe("scene_candidates");
     expect(result.modelRun.provider).toBe("local");
   });
@@ -145,11 +145,11 @@ describe("atlas agent harness", () => {
       task: "scene_simulation",
       agent: "scene_simulation_agent",
       provider: "deepseek",
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       usedFallback: false,
       modelTask: "scene_generation",
-      routePrimary: { provider: "gemini", model: "gemini-3.6-flash" },
-      routeFallback: { provider: "deepseek", model: "deepseek-v4-pro" },
+      routePrimary: { provider: "gemini", model: "gemini-3.8-flash" },
+      routeFallback: { provider: "deepseek", model: "deepseek-flash" },
       outputKind: "scene_candidates",
       evidenceCount: 1,
       contextConfidence: "high",
@@ -186,18 +186,18 @@ describe("atlas agent harness", () => {
 
     expect(response.modelRun).toMatchObject({
       provider: "deepseek",
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       usedFallback: false,
       route: {
         task: "scene_generation",
-        primary: { provider: "gemini", model: "gemini-3.6-flash" },
-        fallback: { provider: "deepseek", model: "deepseek-v4-pro" }
+        primary: { provider: "gemini", model: "gemini-3.8-flash" },
+        fallback: { provider: "deepseek", model: "deepseek-flash" }
       },
       usage: { promptTokens: 20, completionTokens: 7 }
     });
     expect(response.modelNote).toMatchObject({
       provider: "deepseek",
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       usedFallback: false
     });
     expect(response.modelNote.text).toContain("provider scene output");

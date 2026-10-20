@@ -109,7 +109,7 @@ describe("atlas project genesis", () => {
     });
 
     expect(result.modelRun.provider).toBe("deepseek");
-    expect(result.modelRun.model).toBe("deepseek-v4-flash");
+    expect(result.modelRun.model).toBe("deepseek-flash");
     expect(result.patch.project?.title).toBe("유리 온실의 마지막 고백");
     expect(result.patch.project?.characters.map((character) => character.name)).toEqual(["한이준", "백도윤"]);
     expect(result.patch.canonFacts[0]).toMatchObject({

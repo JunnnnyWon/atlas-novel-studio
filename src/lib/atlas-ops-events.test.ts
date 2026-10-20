@@ -5,7 +5,7 @@ describe("typed ops events", () => {
   it("rejects free text and unknown keys", () => {
     expect(() => sanitizeOpsEventMeta({ prompt: "원문을 넣으면 안 된다" })).toThrow(/not allowed/);
     expect(() => sanitizeOpsEventMeta({ diagnosis: "설정 충돌" })).toThrow(/not allowed/);
-    expect(() => buildOpsEvent({ type: "llm.run", meta: { model: "deepseek-v4-flash <script>" } })).toThrow();
+    expect(() => buildOpsEvent({ type: "llm.run", meta: { model: "deepseek-flash <script>" } })).toThrow();
     expect(() => buildOpsEvent({ type: "llm.run", projectId: "작품제목" })).toThrow();
   });
 
@@ -17,7 +17,7 @@ describe("typed ops events", () => {
       meta: {
         task: "assist",
         provider: "deepseek",
-        model: "deepseek-v4-flash",
+        model: "deepseek-flash",
         estimatedCostUsd: 0.012,
         latencyMs: 800,
         usedFallback: false,

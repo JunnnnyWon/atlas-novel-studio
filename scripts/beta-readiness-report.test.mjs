@@ -257,7 +257,7 @@ describe("beta readiness report", () => {
               status: "pass",
               evidence: {
                 provider: "deepseek",
-                model: "deepseek-v4-flash",
+                model: "deepseek-flash",
                 usedFallback: false
               }
             }]
@@ -375,7 +375,7 @@ describe("beta readiness report", () => {
               status: "pass",
               evidence: {
                 provider: "deepseek",
-                model: "deepseek-v4-flash",
+                model: "deepseek-flash",
                 usedFallback: false,
                 latencyMs: 1100,
                 estimatedCostUsd: 0.00003,

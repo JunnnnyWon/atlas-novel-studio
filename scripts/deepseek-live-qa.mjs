@@ -3,8 +3,7 @@ import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
-const DEEPSEEK_FAST_MODEL = "deepseek-v4-flash";
-const DEEPSEEK_REASONING_MODEL = "deepseek-v4-pro";
+const DEEPSEEK_FAST_MODEL = "deepseek-flash";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_TOKENS = 700;
 const DEFAULT_EVIDENCE_PATH = "../docs/superpowers/specs/assets/qa/deepseek-live-qa-latest.json";
@@ -41,10 +40,8 @@ function statusFromChecks(checks) {
 const PROBES = [
   {
     task: "global_planning",
-    model: DEEPSEEK_REASONING_MODEL,
-    thinkingType: "enabled",
-    reasoningEffort: "high",
-    minMaxTokens: 2400,
+    model: DEEPSEEK_FAST_MODEL,
+    thinkingType: "disabled",
     messages: [
       { role: "system", content: "You are Atlas global_planning_agent. Build a grounded long-form plan without mutating canon." },
       { role: "user", content: "근거: 주인공은 3화까지 열쇠의 위치를 모른다. 1-5화 전개 원칙을 세 문장으로 계획하라." }
@@ -101,10 +98,8 @@ const PROBES = [
   },
   {
     task: "continuity_audit",
-    model: DEEPSEEK_REASONING_MODEL,
-    thinkingType: "enabled",
-    reasoningEffort: "high",
-    minMaxTokens: 1600,
+    model: DEEPSEEK_FAST_MODEL,
+    thinkingType: "disabled",
     messages: [
       {
         role: "system",
@@ -118,10 +113,8 @@ const PROBES = [
   },
   {
     task: "export_package",
-    model: DEEPSEEK_REASONING_MODEL,
-    thinkingType: "enabled",
-    reasoningEffort: "high",
-    minMaxTokens: 1600,
+    model: DEEPSEEK_FAST_MODEL,
+    thinkingType: "disabled",
     messages: [
       { role: "system", content: "You are Atlas export_package_agent. Use only supplied facts and do not invent claims." },
       { role: "user", content: "승인 사실: 주인공은 3화까지 열쇠 위치를 모른다. 제출용 설정 요약을 두 문장으로 작성하라." }

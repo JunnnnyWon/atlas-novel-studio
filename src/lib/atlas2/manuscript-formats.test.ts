@@ -24,7 +24,7 @@ describe("manuscript upload routing", () => {
   it("explains how to convert leftover HWP files", () => {
     expect(isLegacyHwpFilename("원고.hwp")).toBe(true);
     expect(isLegacyHwpFilename("원고.hwpx")).toBe(false);
-    expect(manuscriptFormatError("원고.hwp")).toContain("PDF 또는 HWPX");
+    expect(manuscriptFormatError("원고.hwp")).toContain("HWPX'로 골라 저장");
     expect(manuscriptFormatError("원고.txt")).toContain("TXT, MD, DOCX, PDF, HWPX");
   });
 });

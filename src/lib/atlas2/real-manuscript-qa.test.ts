@@ -6,7 +6,7 @@ import { formatSourceCitation } from "./citation";
 import { extractFallback, inferGenre } from "./engine";
 import { buildContract, renderMarkdown } from "./export";
 import { buildSource, extractFile } from "./text";
-import { chaptersFromManuscript, extractHwpxText, resolvePdfToTextBin } from "./novel-import";
+import { extractHwpxText, findEpisodeHeadings, multiEpisodeNotice, resolvePdfToTextBin } from "./novel-import";
 import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL } from "./studio-copy";
 import { studioHref } from "./studio-url";
 import type { ManuscriptChapter, Project } from "./types";
@@ -57,8 +57,15 @@ describe("R0 writer protocol on real manuscripts", () => {
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
 
-    // 2. 쓰던 원고 이어 쓰기 — 한 파일이 회차 다섯 개로 열리고, 이어서 쓸 수 있다.
-    const chapters = chaptersFromManuscript(extracted.text);
+    // 2. 쓰던 원고 이어 쓰기 — 파일 하나는 회차 하나로 저장된다. 다섯 화가 든 파일은
+    //    경고를 보여 주고, 작가가 편집기에서 직접 나눈다(여기서는 제목 줄 위치로 나눈 결과를 재현).
+    expect(multiEpisodeNotice(extracted.text)).toContain("5개");
+    const lines = extracted.text.split("\n");
+    const headings = findEpisodeHeadings(extracted.text);
+    const chapters = headings.map((heading, index) => ({
+      title: heading.label,
+      content: lines.slice(heading.line + 1, headings[index + 1]?.line ?? lines.length).join("\n").trim(),
+    }));
     expect(chapters.map((item) => item.title)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
     const continued = chapters.map((item, index) => (
       index === 0
@@ -126,9 +133,8 @@ describe("R0 writer protocol on real manuscripts", () => {
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
 
-    const chapters = chaptersFromManuscript(extracted.text);
-    expect(chapters).toHaveLength(1);
-    expect(chapters[0].title).toBe("1화");
+    expect(multiEpisodeNotice(extracted.text)).toBeNull();
+    const chapters = [{ title: "1화", content: extracted.text.replace(/^#?1화\s*/, "") }];
     expect(extracted.text).toContain("[SYSTEM]");
     expect(inferGenre(extracted.text)).toBe("현대 판타지");
 

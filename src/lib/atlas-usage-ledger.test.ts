@@ -57,7 +57,7 @@ describe("atlas usage ledger", () => {
       event: {
         task: "export_package",
         provider: "deepseek",
-        model: "deepseek-v4-flash",
+        model: "deepseek-flash",
         usedFallback: true,
         estimatedCostUsd: 0.02,
         latencyMs: 800,
@@ -84,7 +84,7 @@ describe("atlas usage ledger", () => {
       failedAttemptCount: 1
     });
     expect(summary.providers).toEqual([
-      { provider: "deepseek", model: "deepseek-v4-flash", runCount: 1, totalCostUsd: 0.02, averageLatencyMs: 800 },
+      { provider: "deepseek", model: "deepseek-flash", runCount: 1, totalCostUsd: 0.02, averageLatencyMs: 800 },
       { provider: "glm", model: "glm-5.2", runCount: 1, totalCostUsd: 0.01234568, averageLatencyMs: 1200 }
     ]);
     expect(raw).not.toContain("writerInput");
@@ -172,7 +172,7 @@ describe("atlas usage ledger", () => {
       providers: [
         {
           provider: "deepseek",
-          model: "deepseek-v4-pro",
+          model: "deepseek-flash",
           runCount: 1,
           totalCostUsd: 0.03,
           averageLatencyMs: 2000
@@ -210,10 +210,10 @@ describe("atlas usage ledger", () => {
       invoiceReady: true,
       lineItems: [
         {
-          id: "usage-deepseek-deepseek-v4-pro",
-          description: "Atlas model usage: deepseek/deepseek-v4-pro",
+          id: "usage-deepseek-deepseek-flash",
+          description: "Atlas model usage: deepseek/deepseek-flash",
           provider: "deepseek",
-          model: "deepseek-v4-pro",
+          model: "deepseek-flash",
           quantity: 1,
           unit: "model_run",
           amountUsd: 0.03,
