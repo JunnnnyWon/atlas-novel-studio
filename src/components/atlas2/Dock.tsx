@@ -14,7 +14,7 @@ import { useConfirm } from "./Confirm";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "@/lib/atlas2/bible-index";
 import { approvedCanonAt, knowledgeSlice, relationshipSlice } from "@/lib/atlas2/temporal-canon";
-import { buildSpanIndex, sourceRef } from "@/lib/atlas2/citation";
+import { buildSpanIndex, isReadableCitationRef, sourceRef } from "@/lib/atlas2/citation";
 import { shouldSubmitOnEnter } from "@/lib/atlas2/ime";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
 import {
@@ -713,7 +713,12 @@ function AnswerCard({
   const [citesOpen, setCitesOpen] = useState(false);
   const structured = Boolean(a.conclusion);
   const citationById = new Map(a.citations.map((citation) => [citation.id, citation]));
-  const label = (citation: ContextCitation) => (citation.kind === "canon" ? "설정" : citation.id === "overview" ? "개요" : sourceRef(spanIndex, citation.id));
+  const label = (citation: ContextCitation) => {
+    if (citation.kind === "canon") return "설정";
+    if (citation.id === "overview") return "개요";
+    if (spanIndex.has(citation.id)) return sourceRef(spanIndex, citation.id);
+    return isReadableCitationRef(citation.ref) ? citation.ref : "원문";
+  };
   return (
     <article className={`answer-card ${a.pinned ? "pinned" : ""}`} data-testid="answer-card">
       <header className="answer-card-head">

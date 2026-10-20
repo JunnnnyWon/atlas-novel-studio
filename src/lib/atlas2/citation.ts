@@ -33,6 +33,7 @@ export function formatSourceCitation(input: {
 }): string {
   const title = chapterishLabel(input.label);
   if (input.label === "작품 개요") return "개요";
+  if (input.label === "장편 요약") return "회차 요약";
   const para = input.sourceText ? paragraphIndexAt(input.sourceText, input.start) : null;
   if (title && para) return `${title} · ${para}번째 문단`;
   if (title) return title;
@@ -49,4 +50,9 @@ export function sourceRef(index: SpanIndex, spanId: string): string {
     end: hit.span.end,
     sourceText: hit.source.text,
   });
+}
+
+/** Raw span ids ("SRC1·55-77·418a") are internal; anything else in `ref` is writer-facing. */
+export function isReadableCitationRef(ref: string | undefined): boolean {
+  return Boolean(ref && ref.trim() && !/^SRC\d+·/.test(ref) && !/^canon·/.test(ref));
 }

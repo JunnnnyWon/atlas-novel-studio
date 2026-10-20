@@ -31,6 +31,7 @@ import {
 import { inferAskKind, isAskVerdict } from "./ask-kinds";
 import { overviewContextBlock, seedAskSpans, withAskRetrievalSources } from "./ask-grounding";
 import { allowedCitationIds, UNGROUNDED_ANSWER } from "./citation-grounding";
+import { formatSourceCitation } from "./citation";
 import { retrieveHybrid, type CanonHit, type RetrievalMode, type SpanHit } from "./retrieval";
 import { freshApprovedCanon, retrievalSources } from "./source-lifecycle";
 import { throughOrderForReview } from "./temporal-canon";
@@ -537,12 +538,23 @@ export async function runContext(project: Project, question: string, options: Co
   const spanById = new Map(spanHits.map((h) => [h.span.id, h.span]));
   const allowedIds = allowedCitationIds(grounded, overview);
 
+  // The server has every chapter body; label citations here ("2화 · 3번째 문단") so the
+  // browser, which only holds the open chapter, never has to show a raw span id.
+  const sourceBySpan = new Map(retrievalSources(grounded).flatMap((source) => source.spans.map((span) => [span.id, source] as const)));
   const citationFor = (id: string): ContextCitation | null => {
     if (id === "overview") return overview ? { ref: "개요", kind: "source", id: "overview", text: overview } : null;
     const canon = canonById.get(id) ?? freshApprovedCanon(grounded).find((item) => item.id === id);
     if (canon) return { ref: `canon·${canon.kind}`, kind: "canon", id: canon.id, text: canon.statement };
-    const span = spanById.get(id) ?? retrievalSources(grounded).flatMap((source) => source.spans).find((item) => item.id === id);
-    return span ? { ref: span.id, kind: "source", id: span.id, text: span.text } : null;
+    const source = sourceBySpan.get(id);
+    const span = spanById.get(id) ?? source?.spans.find((item) => item.id === id);
+    if (!span) return null;
+    return {
+      ref: source ? formatSourceCitation({ label: source.label, start: span.start, end: span.end, sourceText: source.text }) : "원문",
+      kind: "source",
+      id: span.id,
+      text: span.text,
+      ...(source?.manuscriptChapterId ? { chapterId: source.manuscriptChapterId, start: span.start, end: span.end } : {}),
+    };
   };
 
   const finish = (structured: Pick<ContextRun, "verdict" | "conclusion" | "items" | "gaps" | "followUps">, meta: { provider: Provider; fallback: boolean }): ContextRun => {
