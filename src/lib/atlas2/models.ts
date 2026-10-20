@@ -97,7 +97,10 @@ export const CHAT_MODELS: Record<ChatModelId, ChatModelDef> = {
 
 const geminiFlashLow: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "low" };
 const geminiFlashMedium: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "medium" };
-const geminiFlashHigh: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "high" };
+// "high" is unreliable on Gemini 3.8 Flash: some review calls spent the whole
+// 6,000-token budget on reasoning (finish_reason=length, ~45s) and fell back.
+// "medium" finished in 7-9s with 600-900 reasoning tokens on the same prompt.
+const geminiFlashReview: ChatRouteStep = { model: GEMINI_FLASH_MODEL, reasoningEffort: "medium" };
 const solarPro: ChatRouteStep = { model: SOLAR_PRO_MODEL };
 const solarProCreative: ChatRouteStep = { model: SOLAR_PRO_MODEL };
 const deepseekFlash: ChatRouteStep = { model: DEEPSEEK_FLASH_MODEL, thinking: "disabled" };
@@ -109,7 +112,7 @@ function jsonStep(step: ChatRouteStep): ChatRouteStep {
 export const STUDIO_TASK_CHAIN: Record<StudioChatTask, ChatRouteStep[]> = {
   extract: [geminiFlashLow, deepseekFlash],
   context: [solarPro, geminiFlashLow, deepseekFlash],
-  review: [geminiFlashHigh, deepseekFlash],
+  review: [geminiFlashReview, deepseekFlash],
   overview: [geminiFlashMedium, deepseekFlash],
   genesis: [solarProCreative, geminiFlashLow, deepseekFlash].map(jsonStep),
   assist: [deepseekFlash, geminiFlashLow],
