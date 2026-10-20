@@ -42,25 +42,39 @@ function sessionRequest(sub = "ops-user") {
 }
 
 describe("platform admin auth", () => {
-  it("parses allowlist emails and user ids", () => {
-    expect(parsePlatformAdmins({ ATLAS_PLATFORM_ADMINS: "Ops@X.com, user-1" })).toEqual(["ops@x.com", "user-1"]);
-    expect(isPlatformAdminIdentity({ userId: "user-1" }, { ATLAS_PLATFORM_ADMINS: "user-1" })).toBe(true);
-    expect(isPlatformAdminIdentity({ email: "ops@x.com" }, { ATLAS_PLATFORM_ADMINS: "ops@x.com" })).toBe(true);
-    expect(isPlatformAdminIdentity({ userId: "other" }, { ATLAS_PLATFORM_ADMINS: "user-1" })).toBe(false);
-    expect(isPlatformAdminIdentity({ userId: "user-1" }, { ATLAS_PLATFORM_ADMINS: "" })).toBe(false);
+  const google = (email: string, emailVerified = true) => ({ provider: "google", email, emailVerified });
+
+  it("keeps only email entries in the allowlist", () => {
+    expect(parsePlatformAdmins({ ATLAS_PLATFORM_ADMINS: "Ops@X.com, user-1" })).toEqual(["ops@x.com"]);
   });
 
-  it("rejects a signed-in user who is not on the allowlist", async () => {
-    process.env.ATLAS_PLATFORM_ADMINS = "someone-else";
-    const result = await requirePlatformAdmin(sessionRequest("ops-user"));
+  it("admits only a verified Google email on the allowlist", () => {
+    const env = { ATLAS_PLATFORM_ADMINS: "ops@x.com" };
+    expect(isPlatformAdminIdentity(google("OPS@x.com"), env)).toBe(true);
+    expect(isPlatformAdminIdentity(google("ops@x.com", false), env)).toBe(false);
+    expect(isPlatformAdminIdentity({ provider: "atlas", email: "ops@x.com", emailVerified: true }, env)).toBe(false);
+    expect(isPlatformAdminIdentity(google("other@x.com"), env)).toBe(false);
+    expect(isPlatformAdminIdentity(google("ops@x.com"), { ATLAS_PLATFORM_ADMINS: "" })).toBe(false);
+  });
+
+  it("rejects a signed-in Google user who is not on the allowlist", async () => {
+    process.env.ATLAS_PLATFORM_ADMINS = "ops@x.com";
+    const result = await requirePlatformAdmin(sessionRequest("ops-user"), process.env, async () => ({ ...google("writer@x.com"), displayName: null }));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.response.status).toBe(403);
   });
 
-  it("accepts a session whose subject is on the allowlist", async () => {
-    process.env.ATLAS_PLATFORM_ADMINS = "ops-user";
-    const result = await requirePlatformAdmin(sessionRequest("ops-user"));
+  it("rejects a session whose subject merely equals an allowlist entry", async () => {
+    process.env.ATLAS_PLATFORM_ADMINS = "ops-user,ops@x.com";
+    const result = await requirePlatformAdmin(sessionRequest("ops-user"), process.env, async () => null);
+    expect(result.ok).toBe(false);
+  });
+
+  it("accepts the allowlisted verified Google account", async () => {
+    process.env.ATLAS_PLATFORM_ADMINS = "ops@x.com";
+    const result = await requirePlatformAdmin(sessionRequest("ops-user"), process.env, async () => ({ ...google("ops@x.com"), displayName: "운영자" }));
     expect(result.ok).toBe(true);
+    if (result.ok) expect(result.actor.email).toBe("ops@x.com");
   });
 
   it("rejects admin routes outside session mode", async () => {

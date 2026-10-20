@@ -263,3 +263,16 @@ describe("atlas OIDC login", () => {
     expect(JSON.stringify(result)).not.toContain("provider-access-token");
   });
 });
+
+describe("post-login return path", () => {
+  it("accepts same-origin paths only", async () => {
+    const { safeReturnPath } = await import("./atlas-oidc");
+    expect(safeReturnPath("/admin")).toBe("/admin");
+    expect(safeReturnPath("/admin?tab=users")).toBe("/admin?tab=users");
+    expect(safeReturnPath("//evil.example")).toBeNull();
+    expect(safeReturnPath("https://evil.example")).toBeNull();
+    expect(safeReturnPath("/\\evil.example")).toBeNull();
+    expect(safeReturnPath("%2F%2Fevil.example")).toBeNull();
+    expect(safeReturnPath("")).toBeNull();
+  });
+});

@@ -368,7 +368,7 @@ export function AdminGrowth() {
                 <td>{item.kind}</td>
                 <td className="admin-mono">{item.score ?? "—"}</td>
                 <td style={{ whiteSpace: "pre-wrap", maxWidth: 420 }}>{item.message || "—"}</td>
-                <td>{item.author}{item.contactOk && item.email ? ` · ${item.email}` : ""}</td>
+                <td>{item.author}{item.email && item.email !== item.author ? ` · ${item.email}` : ""}</td>
                 <td className="admin-mono">{item.path || "—"}</td>
                 <td>
                   <select value={item.status} onChange={(event) => void setFeedbackStatus(item.id, event.target.value)} aria-label="처리 상태">

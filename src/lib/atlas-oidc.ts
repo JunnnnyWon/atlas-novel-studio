@@ -165,6 +165,22 @@ export function buildOidcNonceCookie(nonce: string, env: OidcEnv = {}) {
   return `atlas_oidc_nonce=${nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secureCookieSuffix(env)}`;
 }
 
+/** Same-origin path to return to after login. Anything else falls back to the default redirect. */
+export function safeReturnPath(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const decoded = (() => { try { return decodeURIComponent(value); } catch { return ""; } })();
+  if (!/^\/[A-Za-z0-9/_\-?=&.%]*$/.test(decoded) || decoded.startsWith("//") || decoded.includes("\\")) return null;
+  return decoded.length <= 200 ? decoded : null;
+}
+
+export function buildOidcReturnCookie(path: string, env: OidcEnv = {}) {
+  return `atlas_oidc_next=${encodeURIComponent(path)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secureCookieSuffix(env)}`;
+}
+
+export function readOidcReturnPath(request: Request) {
+  return safeReturnPath(cookieValue(request, "atlas_oidc_next"));
+}
+
 export function buildOidcClearCookie(name: string, env: OidcEnv = {}) {
   return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieSuffix(env)}`;
 }

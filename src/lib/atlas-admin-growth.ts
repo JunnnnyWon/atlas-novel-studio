@@ -450,8 +450,8 @@ export async function readAdminGrowth(input: { days?: number; includeInternal?: 
       contactOk: Boolean(row.contact_ok),
       status: String(row.status),
       projectId: str(row.project_id),
-      author: str(row.display_name) || maskEmail(str(row.email), input.revealEmails) || "익명",
-      email: row.contact_ok || input.revealEmails ? str(row.email) : maskEmail(str(row.email)),
+      author: str(row.display_name) || str(row.email) || "익명",
+      email: str(row.email),
     })),
     errors: errorRows.map((row) => ({
       message: str(row.message) ?? "—",

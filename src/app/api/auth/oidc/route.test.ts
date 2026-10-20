@@ -47,7 +47,7 @@ describe("OIDC auth routes", () => {
   it("redirects to the provider and sets state cookies", async () => {
     configureOidcEnv();
 
-    const response = await startGet();
+    const response = await startGet(new Request("http://localhost/api/auth/oidc/start?next=%2Fadmin"));
     const location = response.headers.get("location") ?? "";
     const setCookie = response.headers.get("set-cookie") ?? "";
 
@@ -57,7 +57,14 @@ describe("OIDC auth routes", () => {
     expect(location).toContain("response_type=code");
     expect(setCookie).toContain("atlas_oidc_state=");
     expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("atlas_oidc_next=%2Fadmin");
     expect(JSON.stringify({ location, setCookie })).not.toContain("provider-secret");
+  });
+
+  it("ignores an off-site return path", async () => {
+    configureOidcEnv();
+    const response = await startGet(new Request("http://localhost/api/auth/oidc/start?next=https%3A%2F%2Fevil.example"));
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("atlas_oidc_next");
   });
 
   it("issues an Atlas session cookie after provider callback", async () => {
@@ -77,14 +84,15 @@ describe("OIDC auth routes", () => {
 
     const response = await callbackGet(
       new Request("https://atlas.example.com/api/auth/oidc/callback?code=provider-code&state=state-1", {
-        headers: { Cookie: "atlas_oidc_state=state-1" }
+        headers: { Cookie: "atlas_oidc_state=state-1; atlas_oidc_next=%2Fadmin" }
       })
     );
     const setCookie = response.headers.get("set-cookie") ?? "";
     const token = setCookie.match(/atlas_session=([^;]+)/)?.[1] ?? "";
 
     expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe("/");
+    expect(response.headers.get("location")).toBe("/admin");
+    expect(setCookie).toContain("atlas_oidc_next=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
     expect(token).not.toBe("");
     expect(JSON.stringify({ setCookie })).not.toContain("provider-secret");
 

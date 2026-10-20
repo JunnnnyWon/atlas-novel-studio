@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { signAtlasSessionToken } from "@/lib/atlas-auth";
+import { setAdminIdentityLookupForTests } from "@/lib/atlas-admin-auth";
 import { setAdminQueryForTests } from "@/lib/atlas-admin-store";
 import { GET } from "./route";
 
@@ -8,6 +9,8 @@ const original = {
   secrets: process.env.ATLAS_SESSION_SECRETS,
   admins: process.env.ATLAS_PLATFORM_ADMINS,
 };
+
+setAdminIdentityLookupForTests(async (sub) => (sub === "ops-user" ? { provider: "google", email: "ops@x.com", emailVerified: true, displayName: "운영자" } : null));
 
 afterEach(() => {
   restore("ATLAS_PROJECT_ACCESS_MODE", original.mode);
@@ -22,10 +25,10 @@ function restore(name: string, value: string | undefined) {
 }
 
 describe("admin users API", () => {
-  it("masks emails and never returns manuscript text", async () => {
+  it("shows full emails to the admin and never returns manuscript text", async () => {
     process.env.ATLAS_PROJECT_ACCESS_MODE = "session";
     process.env.ATLAS_SESSION_SECRETS = "current:admin-test-secret";
-    process.env.ATLAS_PLATFORM_ADMINS = "ops-user";
+    process.env.ATLAS_PLATFORM_ADMINS = "ops@x.com";
     setAdminQueryForTests(async (text) => {
       if (text.includes("FROM atlas_users")) {
         return {
@@ -53,8 +56,7 @@ describe("admin users API", () => {
     }));
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body.users[0].email).toBe("w***@example.com");
-    expect(JSON.stringify(body)).not.toContain("writer@example.com");
+    expect(body.users[0].email).toBe("writer@example.com");
     expect(JSON.stringify(body)).not.toContain("원문");
   });
 });

@@ -18,7 +18,6 @@ import { normalizeProject } from "./atlas2/store";
 import type { Project, Source, SourceSpan, CanonCandidate, ManuscriptChapter } from "./atlas2/types";
 import { evaluateAtlasReadiness } from "./atlas-readiness";
 import { resolveAtlasUsageLedger } from "./atlas-usage-ledger";
-import { maskEmail } from "./atlas-admin-privacy";
 import { LLM_TRACE_BASE_RETENTION_DAYS, LLM_TRACE_CONSENTED_RETENTION_DAYS } from "./atlas-policy";
 
 export type AdminTone = "ok" | "warn" | "danger" | "idle";
@@ -406,7 +405,7 @@ export async function readAdminOverview(revealEmails = false) {
 export async function readAdminUsers(input: { filter?: string; revealEmails?: boolean; limit?: number } = {}) {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
   const result = await adminQuerySafe(
-    `SELECT u.id::text AS id, u.email, u.display_name AS "displayName", u.oidc_provider AS provider,
+    `SELECT u.id::text AS id, u.provider_subject AS subject, u.email, u.display_name AS "displayName", u.oidc_provider AS provider,
             u.created_at AS "createdAt", u.last_login_at AS "lastLoginAt",
             COUNT(m.project_id)::text AS project_count
      FROM atlas_users u
@@ -429,20 +428,21 @@ export async function readAdminUsers(input: { filter?: string; revealEmails?: bo
     const dormantDays = lastLoginAt ? Math.floor((now - new Date(lastLoginAt).getTime()) / 86_400_000) : 999;
     return {
       id: String(row.id),
-      email: maskEmail(str(row.email), input.revealEmails),
+      email: str(row.email),
       displayName: str(row.displayName),
       provider: str(row.provider),
       createdAt: iso(row.createdAt),
       lastLoginAt,
       projectCount: num(row.project_count),
-      cost7dUsd: costByUser.get(String(row.id)) ?? 0,
+      // The usage ledger records the session subject; older rows may carry the internal id.
+      cost7dUsd: (costByUser.get(String(row.subject)) ?? 0) + (costByUser.get(String(row.id)) ?? 0),
       dormantDays,
     };
   });
   if (input.filter === "dormant") users = users.filter((user) => user.dormantDays >= 30);
   if (input.filter === "new") users = users.filter((user) => user.createdAt && now - new Date(user.createdAt).getTime() < 7 * 86_400_000);
   if (input.filter === "high-cost") users = users.toSorted((a, b) => b.cost7dUsd - a.cost7dUsd);
-  return { users, policy: { emailsMasked: !input.revealEmails, manuscriptTextStored: false } };
+  return { users, policy: { emailsMasked: false, manuscriptTextStored: false } };
 }
 
 export async function readAdminProjects(input: { limit?: number } = {}) {
@@ -473,7 +473,7 @@ export async function readAdminProjects(input: { limit?: number } = {}) {
         createdAt: iso(row.createdAt),
         updatedAt: iso(row.updatedAt),
         archivedAt: iso(row.archivedAt),
-        ownerEmail: maskEmail(str(row.owner_email)),
+        ownerEmail: str(row.owner_email),
         ownerName: str(row.owner_name),
         memberCount: num(row.member_count),
         totalCostUsd: usage ? num(usage.total_cost_usd) : 0,
@@ -481,7 +481,7 @@ export async function readAdminProjects(input: { limit?: number } = {}) {
         lastRunAt: usage ? iso(usage.last_run_at) : null,
       };
     }),
-    policy: { manuscriptTextStored: false, emailsMasked: true, costsAreEstimates: true },
+    policy: { manuscriptTextStored: false, emailsMasked: false, costsAreEstimates: true },
   };
 }
 
@@ -552,6 +552,7 @@ export async function readAdminActivity(input: {
     source: "ops" | "atlas2" | "atlas1";
     actorUserId: string | null;
     actorLabel: string | null;
+    actorEmail?: string | null;
     projectId: string | null;
     meta: Record<string, unknown>;
   }> = [];
@@ -574,7 +575,8 @@ export async function readAdminActivity(input: {
       type: String(row.type),
       source: "ops",
       actorUserId: str(row.actor_user_id),
-      actorLabel: str(row.display_name) || maskEmail(str(row.email), input.revealEmails),
+      actorLabel: str(row.display_name) || str(row.email),
+      actorEmail: str(row.email),
       projectId: str(row.project_id),
       meta: (row.meta && typeof row.meta === "object" ? row.meta : {}) as Record<string, unknown>,
     });
@@ -597,7 +599,8 @@ export async function readAdminActivity(input: {
       type: String(row.action),
       source: "atlas2",
       actorUserId: str(row.actor_id),
-      actorLabel: str(row.display_name) || maskEmail(str(row.email), input.revealEmails),
+      actorLabel: str(row.display_name) || str(row.email),
+      actorEmail: str(row.email),
       projectId: str(row.project_id),
       meta: {
         candidateId: str(row.candidate_id),
@@ -650,7 +653,7 @@ export async function readAdminActivity(input: {
   events.sort((left, right) => right.ts.localeCompare(left.ts));
   return {
     events: events.slice(0, limit),
-    policy: { manuscriptTextStored: false, promptTextStored: false, emailsMasked: !input.revealEmails },
+    policy: { manuscriptTextStored: false, promptTextStored: false, emailsMasked: false },
   };
 }
 
