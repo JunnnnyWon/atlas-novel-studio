@@ -2,9 +2,10 @@
 // Every prompt asks the model to ground its output in the writer's own material
 // and to return strict JSON, so the response can drive real structured state.
 
-import type { CanonKind, ManuscriptAssistAction, Project } from "./types";
+import type { AskKind, CanonKind, ManuscriptAssistAction, Project } from "./types";
 import { freshApprovedCanon, visibleChapters } from "./source-lifecycle";
 import type { CanonHit, SpanHit } from "./retrieval";
+import { ASK_KIND_GUIDANCE, ASK_KIND_LABEL } from "./ask-kinds";
 
 const SYSTEM_BASE =
   "당신은 개인 웹소설 작가를 돕는 창작 보조 시스템 '아틀라스'입니다. " +
@@ -124,34 +125,63 @@ export function extractMessages(sourceLabel: string, spans: { id: string; text: 
 
 // --- Context Q&A -------------------------------------------------------------
 
+export type AskThreadTurn = { question: string; conclusion: string };
+
+export type AskPromptOptions = {
+  kind?: AskKind;
+  /** Earlier turns in the same thread, oldest first (conversation context, not evidence). */
+  thread?: AskThreadTurn[];
+  /** Passage the writer selected in the editor. */
+  selection?: { chapterTitle: string; text: string };
+  /** Human label for the chapter range the answer may use, e.g. "3화까지". */
+  scopeLabel?: string;
+};
+
 export function contextMessages(
   question: string,
   canonHits: CanonHit[],
   spanHits: SpanHit[],
-  overview = ""
+  overview = "",
+  options: AskPromptOptions = {},
 ) {
   const canonBlock =
     canonHits.map((h) => `- [canon:${h.canon.id}] (${h.canon.kind}) ${h.canon.statement}`).join("\n") ||
     "(관련 승인 설정 없음)";
   const spanBlock =
-    spanHits.map((h) => `- [${h.span.id}] ${h.span.text}`).join("\n") || "(관련 자료 근거 없음)";
+    spanHits.map((h) => `- [${h.span.id}] (${h.sourceLabel}) ${h.span.text}`).join("\n") || "(관련 자료 근거 없음)";
   const overviewBlock = overview.trim() || "(저장된 개요 없음)";
+  const kind = options.kind ?? "fact";
+  const threadBlock = options.thread?.length
+    ? "[이전 대화 — 맥락 참고용, 근거 아님]\n"
+      + options.thread.map((turn, index) => `${index + 1}. 질문: ${turn.question}\n   답: ${turn.conclusion}`).join("\n")
+      + "\n'그 사람', '그 이유', '거기서' 같은 표현은 이전 대화를 기준으로 해석하세요. 다만 답의 근거는 아래 근거 목록에서만 가져옵니다.\n\n"
+    : "";
+  const selectionBlock = options.selection
+    ? `[작가가 고른 문단 — ${options.selection.chapterTitle}]\n"""\n${options.selection.text}\n"""\n이 문단에 대한 질문입니다. 고른 문단 자체는 확인 대상이며 그 자체로 근거가 되지 않습니다.\n\n`
+    : "";
   return [
     { role: "system" as const, content: SYSTEM_BASE },
     {
       role: "user" as const,
       content:
-        `작가 질문: "${question}"\n\n` +
+        threadBlock +
+        selectionBlock +
+        `작가 질문 (${ASK_KIND_LABEL[kind]}${options.scopeLabel ? ` · ${options.scopeLabel}` : ""}): "${question}"\n\n` +
         `아래는 이 작품의 근거입니다.\n[작품 개요]\n${overviewBlock}\n\n[승인 설정]\n${canonBlock}\n\n[자료 근거]\n${spanBlock}\n\n` +
         "저장된 개요와 원고는 작가가 준 자료입니다. 승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요. " +
         "인물 질문이거나 관계 질문이면 회차 시점의 knowledge·relationship 설정을 다른 설정보다 먼저 쓰세요. " +
-        "근거에 없는 사실은 단정하지 말고, 불확실하면 uncertainty에 적으세요. " +
-        "answer는 문단을 빈 줄로 나누고, 목록은 - 로, 핵심어는 **강조**로 적으세요. 한 덩어리 평문은 쓰지 마세요. " +
-        "답변에 사용한 근거의 id를 citations에 넣습니다. 개요를 썼으면 id는 overview 입니다. 다음 JSON만 반환하세요:\n" +
+        "근거에 없는 사실은 단정하지 말고 gaps에 '원고에 없는 것'으로 적으세요. 새 설정을 지어내지 마세요.\n" +
+        `답변 형식: ${ASK_KIND_GUIDANCE[kind]}\n` +
+        "verdict는 근거로 전부 확인되면 confirmed, 일부만 확인되면 partial, 근거가 없으면 unknown. " +
+        "모든 items에는 그 내용을 뒷받침하는 근거 id를 citationIds에 넣고, 근거가 없는 항목은 items에 넣지 말고 gaps로 보내세요. " +
+        "개요를 근거로 썼으면 id는 overview 입니다. 마크다운 기호(**, #, -)는 쓰지 마세요. " +
+        "followUps에는 작가가 이어서 물어볼 만한 짧은 질문을 2~3개. 다음 JSON만 반환하세요:\n" +
         `{
-  "answer": "근거 기반 답변. 문단을 나누고 핵심은 **강조**하세요.",
-  "citations": [{"kind":"canon|source","id":"근거 id","text":"인용한 근거 요지"}],
-  "uncertainty": "선택: 불확실/누락된 부분"
+  "verdict": "confirmed|partial|unknown",
+  "conclusion": "한두 문장 결론",
+  "items": [{"label": "선택: 인물·회차·분류", "text": "근거로 확인된 내용 한 문장", "citationIds": ["근거 id"]}],
+  "gaps": ["원고·설정에서 확인되지 않는 것"],
+  "followUps": ["이어서 물어볼 질문"]
 }`,
     },
   ];

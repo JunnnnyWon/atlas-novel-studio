@@ -172,13 +172,40 @@ export type ContextCitation = {
   end?: number;
 };
 
+export type AskKind = "fact" | "character" | "knowledge" | "timeline" | "foreshadow" | "scene";
+export type AskVerdict = "confirmed" | "partial" | "unknown";
+
+/** One claim in a structured answer and the citation ids that back it. */
+export type AskAnswerItem = {
+  text: string;
+  citationIds: string[];
+  /** Optional grouping label: character name, chapter, "1화", etc. */
+  label?: string;
+};
+
+export type AskSelection = {
+  chapterId: string;
+  start: number;
+  end: number;
+  text: string;
+};
+
 export type ContextAnswer = {
   id: string;
   createdAt: number;
   threadId?: string;
   parentAnswerId?: string;
   question: string;
+  /** Plain-text rendering of the whole answer (copy, legacy cards, search). */
   answer: string;
+  kind?: AskKind;
+  verdict?: AskVerdict;
+  conclusion?: string;
+  items?: AskAnswerItem[];
+  gaps?: string[];
+  followUps?: string[];
+  selection?: AskSelection;
+  feedback?: "helpful" | "unhelpful";
   grounded?: boolean;
   citations: ContextCitation[];
   uncertainty?: string;

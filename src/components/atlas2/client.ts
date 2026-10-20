@@ -1,4 +1,6 @@
 import type {
+  AskKind,
+  AskSelection,
   CanonCandidate,
   CanonKind,
   ContextAnswer,
@@ -521,11 +523,20 @@ export const client = {
     parentAnswerId?: string;
     scope?: ContextAnswer["scope"];
     currentChapterId?: string;
+    kind?: AskKind;
+    selection?: AskSelection;
   }) =>
     jsonFetch<{ answer: ContextAnswer }>(`${BASE}/projects/${id}/context`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, ...extra }),
+    }),
+
+  answerFeedback: (id: string, feedbackAnswerId: string, feedback: "helpful" | "unhelpful" | null) =>
+    jsonFetch<{ answer: ContextAnswer }>(`${BASE}/projects/${id}/context`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ feedbackAnswerId, feedback }),
     }),
 
   pinAnswer: (id: string, pinAnswerId: string, pinned = true) =>

@@ -24,7 +24,10 @@ import {
   type ExportInclude,
   type ExportPreset,
 } from "@/lib/atlas2/export-presets";
-import type { CanonKind, ContextAnswer, ContextCitation, DraftReview, ReviewCategory, ReviewJob } from "@/lib/atlas2/types";
+import type { AskKind, AskSelection, AskVerdict, CanonKind, ContextAnswer, ContextCitation, DraftReview, ReviewCategory, ReviewJob } from "@/lib/atlas2/types";
+import { ASK_KIND_LABEL, ASK_KINDS, ASK_VERDICT_LABEL } from "@/lib/atlas2/ask-kinds";
+import { track } from "@/lib/atlas-client-analytics";
+import { ASK_REQUEST_EVENT, takePendingAsk, type AskRequestDetail } from "@/lib/atlas2/ask-request";
 import { CANON_KIND_LABEL, REVIEW_CATEGORY_LABEL } from "@/lib/atlas2/types";
 import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
@@ -483,56 +486,114 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
   currentChapterId?: string;
 }) {
   const [q, setQ] = useState("");
-  const [threadId, setThreadId] = useState<string | undefined>();
-  const [parentAnswerId, setParentAnswerId] = useState<string | undefined>();
+  const [kind, setKind] = useState<AskKind | null>(null);
+  const [followUpOf, setFollowUpOf] = useState<ContextAnswer | null>(null);
+  const [selection, setSelection] = useState<AskSelection | null>(null);
   const [audience, setAudience] = useState<"writer" | "reader">("writer");
   const [through, setThrough] = useState<"current" | "all" | number>("current");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const chapters = visibleChapters(project);
   const currentOrder = chapters.find((chapter) => chapter.id === currentChapterId)?.order;
   const spanIndex = useMemo(() => buildSpanIndex(withAskRetrievalSources(project).sources), [project]);
-  const askExamples = useMemo(() => {
-    const lead = project.characters.find((character) => character.name.trim())?.name.trim();
-    const canonTitle = approvedCanonFacts(project.candidates).find((candidate) => candidate.title.trim())?.title.trim();
-    return [
-      lead ? `${lead}가 지금까지 알고 있는 사실은?` : "주인공이 지금까지 알고 있는 사실은?",
-      "주요 인물들의 관계가 어떻게 변했어?",
-      canonTitle ? `${canonTitle} 설정이 처음 나온 근거를 보여줘.` : "이 설정이 처음 나온 회차와 근거를 보여줘.",
-      "아직 회수되지 않은 복선 후보가 있어?",
-    ];
-  }, [project.candidates, project.characters]);
   const scope = defaultAskScope(through === "current" ? currentOrder : through === "all" ? undefined : through);
   scope.audience = audience;
   if (through === "all") scope.throughChapterOrder = undefined;
-  const ask = async () => {
-    if (q.trim().length < 2 || busy) return;
+
+  const send = async (question: string, extra: { kind?: AskKind | null; parent?: ContextAnswer | null; selection?: AskSelection | null } = {}) => {
+    const text = question.trim();
+    if (text.length < 2 || busy) return;
+    const parent = extra.parent === undefined ? followUpOf : extra.parent;
+    const picked = extra.selection === undefined ? selection : extra.selection;
+    const askKind = extra.kind === undefined ? kind : extra.kind;
     setBusy("근거 찾는 중");
     try {
-      const { answer } = await client.ask(project.id, q.trim(), {
-        threadId,
-        parentAnswerId,
+      const { answer } = await client.ask(project.id, text, {
+        threadId: parent?.threadId,
+        parentAnswerId: parent?.id,
         scope,
         currentChapterId,
+        kind: askKind ?? undefined,
+        selection: picked ?? undefined,
       });
       setProject({ ...project, answers: [answer, ...project.answers] });
-      setThreadId(answer.threadId);
-      setParentAnswerId(answer.id);
       setQ("");
+      setSelection(null);
+      // Stay in the thread so the next question can say "그 사람", "거기서" and so on.
+      setFollowUpOf(answer);
     } catch (e) {
       flash((e as Error).message, true);
     } finally {
       setBusy(null);
     }
   };
+
+  // "이 부분 물어보기" from the editor selection tools.
+  useEffect(() => {
+    const apply = (detail: AskRequestDetail | null) => {
+      if (!detail?.selection) return;
+      setSelection(detail.selection);
+      setKind(detail.kind ?? "scene");
+      setFollowUpOf(null);
+      if (detail.question) setQ(detail.question);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    apply(takePendingAsk());
+    const onRequest = () => apply(takePendingAsk());
+    window.addEventListener(ASK_REQUEST_EVENT, onRequest);
+    return () => window.removeEventListener(ASK_REQUEST_EVENT, onRequest);
+  }, []);
+
   const sortedAnswers = project.answers.slice().sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || right.createdAt - left.createdAt);
   const asking = busy === "근거 찾는 중";
+  const kindMeta = kind ? ASK_KINDS.find((item) => item.kind === kind) : null;
+  const placeholder = selection
+    ? "고른 문단에 대해 물어보세요. 예: 앞 회차 설정과 어긋나지 않아?"
+    : followUpOf
+      ? "이어서 물어보세요. 예: 그 사람은 언제 그걸 알게 됐어?"
+      : kindMeta ? `예: ${kindMeta.example}` : "예: 아르노는 세리아가 회귀한 걸 알고 있어?";
+
   return (
     <div className="dock-panel">
-      <Head title="물어보기" desc="쓴 원고와 확인한 설정 안에서만 답하고, 어디에 근거했는지 함께 보여 줍니다. 새 설정을 지어내지 않습니다." />
+      <Head title="물어보기" desc="쓴 원고와 확인한 설정 안에서만 답하고, 판정과 근거를 함께 보여 줍니다. 새 설정을 지어내지 않습니다." />
       {readOnly ? (
         <p className="dock-note">보기 권한에서는 질문할 수 없습니다. 이전 답변만 볼 수 있습니다.</p>
       ) : (
-        <form className="ask-composer" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
+        <form className="ask-composer" onSubmit={(event) => { event.preventDefault(); void send(q); }} data-track-area="ask-composer">
+          <div className="ask-kinds" role="radiogroup" aria-label="질문 유형">
+            {ASK_KINDS.map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                role="radio"
+                aria-checked={kind === item.kind}
+                className="ask-kind"
+                title={item.hint}
+                data-testid={`ask-kind-${item.kind}`}
+                onClick={() => {
+                  setKind((current) => (current === item.kind ? null : item.kind));
+                  inputRef.current?.focus();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {(followUpOf || selection) && (
+            <div className="ask-context" data-testid="ask-context">
+              {selection && (
+                <span className="ask-context-chip">
+                  <b>고른 문단</b> {chapters.find((chapter) => chapter.id === selection.chapterId)?.title || ""} · “{selection.text.slice(0, 40)}{selection.text.length > 40 ? "…" : ""}”
+                  <button type="button" className="icon-command" aria-label="고른 문단 빼기" onClick={() => setSelection(null)}><Icon name="close" /></button>
+                </span>
+              )}
+              {followUpOf && (
+                <span className="ask-context-chip">
+                  <b>이어서 묻는 중</b> {followUpOf.question.slice(0, 40)}{followUpOf.question.length > 40 ? "…" : ""}
+                  <button type="button" className="icon-command" aria-label="새 질문으로 시작" data-testid="ask-new-thread" onClick={() => setFollowUpOf(null)}><Icon name="close" /></button>
+                </span>
+              )}
+            </div>
+          )}
           <textarea
             ref={inputRef}
             className="ask-input"
@@ -542,16 +603,17 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
             onKeyDown={(e) => {
               if (e.shiftKey || !shouldSubmitOnEnter(e)) return;
               e.preventDefault();
-              void ask();
+              void send(q);
             }}
-            placeholder="예: 서윤은 지금까지 등대의 비밀을 알고 있어?"
+            placeholder={placeholder}
             aria-label="질문"
+            data-track-ignore
           />
           <div className="ask-composer-foot">
             <select className="field field-sm" value={through === "current" || through === "all" ? through : String(through)} onChange={(event) => {
               const value = event.target.value;
               setThrough(value === "current" || value === "all" ? value : Number(value));
-            }} aria-label="질문 범위" title="어느 회차까지의 원고를 근거로 쓸지 고릅니다">
+            }} aria-label="질문 범위" title="어느 회차까지의 원고를 근거로 쓸지 고릅니다. 앞 회차를 물을 때 뒤 회차 내용이 섞이지 않게 합니다.">
               <option value="current">지금 회차까지</option>
               <option value="all">전체 회차</option>
               {chapters.map((chapter) => (
@@ -562,9 +624,9 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
               <option value="writer">작가 시점</option>
               <option value="reader">독자 시점(공개 회차만)</option>
             </select>
-            <button type="submit" className="btn btn-sm btn-primary" disabled={!!busy || q.trim().length < 2}>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={!!busy || q.trim().length < 2} data-testid="ask-submit">
               {asking ? <span className="spinner" /> : null}
-              물어보기
+              {followUpOf ? "이어서 묻기" : "물어보기"}
             </button>
           </div>
         </form>
@@ -573,8 +635,16 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
         !readOnly && (
           <div className="ask-examples" aria-label="질문 예시">
             <span className="label">이렇게 물어보세요</span>
-            {askExamples.map((example) => (
-              <button key={example} type="button" className="example-chip" onClick={() => { setQ(example); inputRef.current?.focus(); }} disabled={!!busy}>{example}</button>
+            {ASK_KINDS.filter((item) => item.kind !== "scene").map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                className="example-chip"
+                onClick={() => { setKind(item.kind); setQ(item.example); inputRef.current?.focus(); }}
+                disabled={!!busy}
+              >
+                <b>{item.label}</b> {item.example}
+              </button>
             ))}
           </div>
         )
@@ -586,13 +656,29 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
               a={a}
               spanIndex={spanIndex}
               readOnly={readOnly}
-              onJumpToCitation={onJumpToCitation}
-              onFollowUp={() => { setQ(a.question); setThreadId(a.threadId); setParentAnswerId(a.id); inputRef.current?.focus(); }}
+              busy={Boolean(busy)}
+              chapterTitle={(chapterId) => chapters.find((chapter) => chapter.id === chapterId)?.title}
+              onJumpToCitation={(citation) => {
+                track("ask.citation_opened", { kind: a.kind, citationKind: citation.kind });
+                onJumpToCitation?.(citation);
+              }}
+              onFollowUp={() => { setFollowUpOf(a); setSelection(null); setQ(""); inputRef.current?.focus(); }}
+              onSuggested={(question) => {
+                track("ask.followup_suggestion_used", { kind: a.kind });
+                void send(question, { parent: a, selection: null, kind: null });
+              }}
               onCopy={() => void navigator.clipboard.writeText(stripInlineMarkdown(writerText(a.answer))).then(() => flash("답변을 복사했습니다."))}
               onPin={() => void client.pinAnswer(project.id, a.id, !a.pinned).then((response) => {
                 setProject({ ...project, answers: project.answers.map((item) => item.id === a.id ? response.answer : item) });
               }).catch((error) => flash((error as Error).message, true))}
-              onSaveCanon={() => void client.createCanon(project.id, { title: a.question.slice(0, 40), statement: stripInlineMarkdown(writerText(a.answer)).replace(/\s+/g, " ").slice(0, 220) })
+              onFeedback={(value) => void client.answerFeedback(project.id, a.id, a.feedback === value ? null : value).then((response) => {
+                setProject({ ...project, answers: project.answers.map((item) => item.id === a.id ? response.answer : item) });
+                if (a.feedback !== value) flash(value === "helpful" ? "도움이 됐다고 기록했습니다." : "아쉬웠다고 기록했습니다. 더 나아지게 하겠습니다.");
+              }).catch((error) => flash((error as Error).message, true))}
+              onSaveCanon={() => void client.createCanon(project.id, {
+                title: a.question.slice(0, 40),
+                statement: stripInlineMarkdown(writerText(a.conclusion || a.answer)).replace(/\s+/g, " ").slice(0, 220),
+              })
                 .then((response) => { setProject(response.project); flash("답변을 설정집에 저장했습니다."); })
                 .catch((error) => flash((error as Error).message, true))}
             />
@@ -603,40 +689,105 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
   );
 }
 
-function AnswerCard({ a, spanIndex, readOnly, onJumpToCitation, onFollowUp, onCopy, onPin, onSaveCanon }: {
+function VerdictBadge({ verdict, grounded }: { verdict?: AskVerdict; grounded?: boolean }) {
+  const value: AskVerdict = verdict ?? (grounded === false ? "unknown" : "confirmed");
+  return <span className={`verdict verdict-${value}`} data-testid="ask-verdict">{ASK_VERDICT_LABEL[value]}</span>;
+}
+
+function AnswerCard({
+  a, spanIndex, readOnly, busy, chapterTitle, onJumpToCitation, onFollowUp, onSuggested, onCopy, onPin, onFeedback, onSaveCanon,
+}: {
   a: ContextAnswer;
   spanIndex: ReturnType<typeof buildSpanIndex>;
   readOnly: boolean;
+  busy: boolean;
+  chapterTitle: (chapterId: string) => string | undefined;
   onJumpToCitation?: (citation: ContextCitation) => void;
   onFollowUp?: () => void;
+  onSuggested?: (question: string) => void;
   onCopy?: () => void;
   onPin?: () => void;
+  onFeedback?: (value: "helpful" | "unhelpful") => void;
   onSaveCanon?: () => void;
 }) {
   const [citesOpen, setCitesOpen] = useState(false);
+  const structured = Boolean(a.conclusion);
+  const citationById = new Map(a.citations.map((citation) => [citation.id, citation]));
+  const label = (citation: ContextCitation) => (citation.kind === "canon" ? "설정" : citation.id === "overview" ? "개요" : sourceRef(spanIndex, citation.id));
   return (
-    <article className={`answer-card ${a.pinned ? "pinned" : ""}`}>
+    <article className={`answer-card ${a.pinned ? "pinned" : ""}`} data-testid="answer-card">
       <header className="answer-card-head">
-        <h3 className="answer-title">{a.question}</h3>
+        <div className="answer-card-titles">
+          {a.kind && <span className="answer-kind">{ASK_KIND_LABEL[a.kind]}</span>}
+          <h3 className="answer-title">{a.question}</h3>
+        </div>
         <ProviderTag fallback={a.fallback} />
       </header>
+      {a.selection && (
+        <blockquote className="answer-selection">
+          <span>{chapterTitle(a.selection.chapterId) || "고른 문단"}</span> {a.selection.text.slice(0, 120)}{a.selection.text.length > 120 ? "…" : ""}
+        </blockquote>
+      )}
       <div className="answer-flags">
-        <span className={`badge ${a.grounded === false ? "badge-warn" : "badge-accent"}`}>{a.grounded === false ? "근거를 찾지 못함" : "근거 있음"}</span>
+        <VerdictBadge verdict={a.verdict} grounded={a.grounded} />
         {a.stale && <span className="badge">원고가 바뀌기 전 답변</span>}
         {a.pinned && <span className="badge">고정됨</span>}
+        {a.parentAnswerId && <span className="badge">이어서 물음</span>}
       </div>
-      <div className="answer"><AskAnswerBody text={writerText(a.answer)} /></div>
-      {a.uncertainty && <p className="uncertain"><AskSpans spans={parseAskSpans(writerText(a.uncertainty))} /></p>}
+
+      {structured ? (
+        <>
+          <p className="answer-conclusion" data-testid="ask-conclusion">{writerText(a.conclusion)}</p>
+          {(a.items?.length ?? 0) > 0 && (
+            <ol className="answer-items">
+              {a.items!.map((item, index) => (
+                <li key={index} className="answer-item">
+                  <div className="answer-item-text">
+                    {item.label && <span className="answer-item-label">{item.label}</span>}
+                    <span>{writerText(item.text)}</span>
+                  </div>
+                  <div className="answer-item-cites">
+                    {item.citationIds.map((id) => citationById.get(id)).filter((citation): citation is ContextCitation => Boolean(citation)).map((citation) => (
+                      <button
+                        key={citation.id}
+                        type="button"
+                        className="cite-pill"
+                        onClick={() => onJumpToCitation?.(citation)}
+                        title={citation.text.slice(0, 160)}
+                        data-testid="ask-item-cite"
+                      >
+                        {label(citation)}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          {(a.gaps?.length ?? 0) > 0 && (
+            <div className="answer-gaps" data-testid="ask-gaps">
+              <span className="answer-gaps-title">원고에 없는 것</span>
+              <ul>{a.gaps!.map((gap, index) => <li key={index}>{writerText(gap)}</li>)}</ul>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="answer"><AskAnswerBody text={writerText(a.answer)} /></div>
+          {a.uncertainty && <p className="uncertain"><AskSpans spans={parseAskSpans(writerText(a.uncertainty))} /></p>}
+        </>
+      )}
+
       {a.citations.length > 0 && (
         <div className="answer-cites">
           <button type="button" className="text-command" aria-expanded={citesOpen} onClick={() => setCitesOpen((value) => !value)}>
-            {citesOpen ? "근거 접기" : `근거 ${a.citations.length}개 보기`}
+            {citesOpen ? "근거 원문 접기" : `근거 원문 ${a.citations.length}개 보기`}
           </button>
           {citesOpen && (
             <div className="cite-list">
               {a.citations.map((c, i) => (
                 <button type="button" className="cite cite-jump" key={i} onClick={() => onJumpToCitation?.(c)} title="원고에서 이 위치 보기">
-                  <Coord>{c.kind === "canon" ? "설정" : c.id === "overview" ? "개요" : sourceRef(spanIndex, c.id)}</Coord>
+                  <Coord>{label(c)}</Coord>
                   <span className="txt">{c.text}</span>
                 </button>
               ))}
@@ -644,9 +795,26 @@ function AnswerCard({ a, spanIndex, readOnly, onJumpToCitation, onFollowUp, onCo
           )}
         </div>
       )}
+
+      {!readOnly && (a.followUps?.length ?? 0) > 0 && (
+        <div className="answer-followups" aria-label="이어서 물어볼 질문">
+          {a.followUps!.map((question) => (
+            <button key={question} type="button" className="followup-chip" disabled={busy} onClick={() => onSuggested?.(question)} data-testid="ask-followup">
+              {question}
+            </button>
+          ))}
+        </div>
+      )}
+
       <footer className="answer-actions">
         {!readOnly && <button type="button" className="btn btn-sm btn-ghost" onClick={onFollowUp}>이어서 묻기</button>}
         <button type="button" className="btn btn-sm btn-ghost" onClick={onCopy}>복사</button>
+        {!readOnly && (
+          <span className="answer-feedback" role="group" aria-label="이 답변이 도움이 됐나요">
+            <button type="button" className="btn btn-sm btn-ghost" aria-pressed={a.feedback === "helpful"} onClick={() => onFeedback?.("helpful")} data-testid="ask-helpful">도움 됨</button>
+            <button type="button" className="btn btn-sm btn-ghost" aria-pressed={a.feedback === "unhelpful"} onClick={() => onFeedback?.("unhelpful")} data-testid="ask-unhelpful">아쉬움</button>
+          </span>
+        )}
         {!readOnly && (
           <Menu
             ariaLabel="답변 더보기"

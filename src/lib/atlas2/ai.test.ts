@@ -433,8 +433,11 @@ describe("runContext", () => {
     mocks.callLlm.mockResolvedValue({
       ok: true,
       content: JSON.stringify({
-        answer: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
-        citations: [{ kind: "overview", id: "overview", text: "왕관을 잃은 한서아" }],
+        verdict: "confirmed",
+        conclusion: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
+        items: [{ text: "한서아는 자리를 되찾으려 한다.", citationIds: ["overview"] }],
+        gaps: [],
+        followUps: ["윤재현은 왜 문을 열지 않았나?"],
       }),
       model: "solar-pro4",
       latencyMs: 1,
@@ -447,8 +450,87 @@ describe("runContext", () => {
     expect(prompt).toContain("승인 설정이 비어 있어도");
     expect(result).toMatchObject({
       fallback: false,
-      answer: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
+      kind: "fact",
+      verdict: "confirmed",
+      conclusion: "한서아가 왕관을 잃은 뒤 자리를 되찾으려 한다.",
       citations: [{ id: "overview" }],
+      followUps: ["윤재현은 왜 문을 열지 않았나?"],
     });
+    expect(result.answer).toContain("한서아는 자리를 되찾으려 한다.");
+  });
+
+  it("drops items whose citations do not exist and weakens the verdict", async () => {
+    const { project, source } = fixture("아르노는 노르트 공작이다. 세리아는 계약 결혼을 했다.");
+    const span = source.spans[0];
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({
+        verdict: "confirmed",
+        conclusion: "**아르노**는 세리아의 계약 남편입니다.",
+        items: [
+          { label: "정체", text: "아르노는 노르트 공작이다.", citationIds: [span.id] },
+          { label: "목표", text: "아르노는 황위를 노린다.", citationIds: ["made-up-id"] },
+        ],
+        gaps: ["계약을 제안한 이유"],
+        followUps: ["세리아는 언제 알았나?", "세리아는 언제 알았나?"],
+      }),
+      model: "solar-pro4",
+      latencyMs: 1,
+    });
+    const result = await runContext(project, "아르노는 어떤 인물이야?", { kind: "character" });
+    expect(result.verdict).toBe("partial");
+    expect(result.conclusion).toBe("아르노는 세리아의 계약 남편입니다.");
+    expect(result.items).toEqual([{ label: "정체", text: "아르노는 노르트 공작이다.", citationIds: [span.id] }]);
+    expect(result.gaps).toEqual(["계약을 제안한 이유", "아르노는 황위를 노린다."]);
+    expect(result.followUps).toEqual(["세리아는 언제 알았나?"]);
+    expect(result.citations.map((citation) => citation.id)).toEqual([span.id]);
+  });
+
+  it("marks an answer without any valid evidence as unknown", async () => {
+    const { project } = fixture("아무 관련 없는 문장.");
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({ verdict: "confirmed", conclusion: "예, 알고 있습니다.", items: [{ text: "안다", citationIds: ["nope"] }] }),
+      model: "solar-pro4",
+      latencyMs: 1,
+    });
+    const result = await runContext(project, "도현은 알고 있어?");
+    expect(result).toMatchObject({ verdict: "unknown", grounded: false, items: [], gaps: ["안다"] });
+  });
+
+  it("puts the thread and selected passage into the prompt and the retrieval query", async () => {
+    const { project, source } = fixture("아르노는 노르트 공작이다.");
+    mocks.callLlm.mockResolvedValue({
+      ok: true,
+      content: JSON.stringify({ verdict: "confirmed", conclusion: "어긋나지 않습니다.", items: [{ text: "공작이다", citationIds: [source.spans[0].id] }] }),
+      model: "solar-pro4",
+      latencyMs: 1,
+    });
+    const result = await runContext(project, "그 사람이 여기서 한 말이 맞아?", {
+      thread: [{ question: "아르노는 누구야?", conclusion: "아르노는 노르트 공작입니다." }],
+      selection: { chapterTitle: "2화", text: "“나는 공작이다.” 아르노가 말했다." },
+      scopeLabel: "2화까지",
+    });
+    const prompt = String(mocks.callLlm.mock.calls[0][0][1].content);
+    expect(prompt).toContain("[이전 대화 — 맥락 참고용, 근거 아님]");
+    expect(prompt).toContain("아르노는 누구야?");
+    expect(prompt).toContain("[작가가 고른 문단 — 2화]");
+    expect(prompt).toContain("이 장면 확인 · 2화까지");
+    expect(String(mocks.retrieveHybrid.mock.calls[0][1])).toContain("아르노는 누구야?");
+    expect(result.kind).toBe("scene");
+  });
+
+  it("falls back to structured evidence when the model fails", async () => {
+    const { project, source } = fixture("아르노는 노르트 공작이다.");
+    mocks.retrieveHybrid.mockResolvedValue({
+      canonHits: [],
+      spanHits: [{ span: source.spans[0], score: 1, sourceLabel: "1화" }],
+      mode: "lexical",
+    });
+    mocks.callLlm.mockResolvedValue({ ok: false, reason: "timeout" });
+    const result = await runContext(project, "아르노는 누구야?");
+    expect(result).toMatchObject({ fallback: true, provider: "local", verdict: "partial" });
+    expect(result.items[0]).toMatchObject({ label: "1화", citationIds: [source.spans[0].id] });
   });
 });
+
