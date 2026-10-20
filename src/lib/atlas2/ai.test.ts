@@ -484,6 +484,8 @@ describe("runContext", () => {
     expect(result.gaps).toEqual(["계약을 제안한 이유", "아르노는 황위를 노린다."]);
     expect(result.followUps).toEqual(["세리아는 언제 알았나?"]);
     expect(result.citations.map((citation) => citation.id)).toEqual([span.id]);
+    // Writer-facing location, not the raw span id.
+    expect(result.citations[0].ref).toBe("1화 · 1번째 문단");
   });
 
   it("marks an answer without any valid evidence as unknown", async () => {

@@ -117,9 +117,9 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
       const span = source?.spans.find((item) => item.id === citation.id);
       return {
         ...citation,
-        chapterId: source?.manuscriptChapterId,
-        start: span?.start,
-        end: span?.end,
+        chapterId: source?.manuscriptChapterId ?? citation.chapterId,
+        start: span?.start ?? citation.start,
+        end: span?.end ?? citation.end,
       };
     }),
     uncertainty: run.uncertainty,
