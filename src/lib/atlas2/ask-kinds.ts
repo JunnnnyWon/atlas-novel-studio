@@ -44,7 +44,7 @@ export function inferAskKind(question: string, hasSelection = false): AskKind {
 
 /** Per-type instructions for the structured answer. */
 export const ASK_KIND_GUIDANCE: Record<AskKind, string> = {
-  fact: "conclusion은 '예' 또는 '아니오'로 시작하는 한 문장. items에는 판단 근거가 된 사실을 1~4개.",
+  fact: "예/아니오로 답할 수 있는 질문이면 conclusion을 '예' 또는 '아니오'로 시작하고, 그렇지 않으면 핵심을 한두 문장으로 답하세요. items에는 판단 근거가 된 사실을 1~4개.",
   character: "conclusion은 인물을 한 문장으로 정의. items는 label을 '정체'·'성격'·'관계'·'목표'·'비밀' 중 해당하는 것으로 붙여 2~6개.",
   knowledge: "질문 범위 회차까지만 봅니다. items는 label에 인물 이름을 넣고, text는 '안다: …' 또는 '모른다: …' 또는 '눈치챘다: …'로 시작. 원고에서 확인되지 않으면 gaps로.",
   timeline: "items를 회차 순서대로. label에 회차(예: '1화'), text에 그 회차에서 일어난 일 한 문장.",
