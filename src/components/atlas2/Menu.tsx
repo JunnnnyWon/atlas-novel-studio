@@ -32,10 +32,42 @@ function focusMenuItem(popover: HTMLElement | null, index: number) {
  * Fixed-position placement next to a trigger, so popovers are never clipped by
  * scrolling toolbars or panels. Closes on outer scroll/resize via `onDismiss`.
  */
+const POPOVER_GAP = 6;
+const VIEWPORT_MARGIN = 8;
+
+/**
+ * Prefer the requested side, but flip when the popover does not fit there and
+ * the other side has more room; cap the height to the room that is left so
+ * every item stays reachable (scrolls inside the popover).
+ */
+export function choosePopoverPlacement(input: {
+  preferred: "bottom" | "top";
+  triggerTop: number;
+  triggerBottom: number;
+  viewportHeight: number;
+  popoverHeight: number;
+}): { placement: "bottom" | "top"; maxHeight: number } {
+  const below = input.viewportHeight - input.triggerBottom - POPOVER_GAP - VIEWPORT_MARGIN;
+  const above = input.triggerTop - POPOVER_GAP - VIEWPORT_MARGIN;
+  const preferredRoom = input.preferred === "bottom" ? below : above;
+  const otherRoom = input.preferred === "bottom" ? above : below;
+  const placement = input.popoverHeight > preferredRoom && otherRoom > preferredRoom
+    ? (input.preferred === "bottom" ? "top" : "bottom")
+    : input.preferred;
+  const room = placement === "bottom" ? below : above;
+  return { placement, maxHeight: Math.max(120, Math.floor(room)) };
+}
+
 export function useAnchoredPopover(
   open: boolean,
   triggerRef: RefObject<HTMLElement | null>,
-  { align = "end", placement = "bottom", onDismiss }: { align?: "start" | "end"; placement?: "bottom" | "top"; onDismiss?: () => void } = {},
+  { align = "end", placement = "bottom", onDismiss, popoverRef }: {
+    align?: "start" | "end";
+    placement?: "bottom" | "top";
+    onDismiss?: () => void;
+    /** When given, the popover flips above/below to stay inside the viewport. */
+    popoverRef?: RefObject<HTMLElement | null>;
+  } = {},
 ): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties>();
   const dismissRef = useRef(onDismiss);
@@ -49,10 +81,21 @@ export function useAnchoredPopover(
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
       const next: CSSProperties = { position: "fixed" };
-      if (align === "start") next.left = Math.max(8, rect.left);
-      else next.right = Math.max(8, window.innerWidth - rect.right);
-      if (placement === "top") next.bottom = window.innerHeight - rect.top + 6;
-      else next.top = rect.bottom + 6;
+      if (align === "start") next.left = Math.max(VIEWPORT_MARGIN, rect.left);
+      else next.right = Math.max(VIEWPORT_MARGIN, window.innerWidth - rect.right);
+      const popover = popoverRef?.current;
+      const chosen = popover
+        ? choosePopoverPlacement({
+          preferred: placement,
+          triggerTop: rect.top,
+          triggerBottom: rect.bottom,
+          viewportHeight: window.innerHeight,
+          popoverHeight: popover.scrollHeight,
+        })
+        : { placement, maxHeight: undefined };
+      if (chosen.placement === "top") next.bottom = window.innerHeight - rect.top + POPOVER_GAP;
+      else next.top = rect.bottom + POPOVER_GAP;
+      if (chosen.maxHeight) next.maxHeight = chosen.maxHeight;
       setStyle(next);
     };
     place();
@@ -69,7 +112,7 @@ export function useAnchoredPopover(
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [align, open, placement, triggerRef]);
+  }, [align, open, placement, popoverRef, triggerRef]);
   return style;
 }
 
@@ -144,7 +187,7 @@ export function Menu({
   };
 
   const withIcons = items.some((entry) => isAction(entry) && entry.icon);
-  const popoverStyle = useAnchoredPopover(open, triggerRef, { align, placement, onDismiss: () => setOpen(false) });
+  const popoverStyle = useAnchoredPopover(open, triggerRef, { align, placement, popoverRef, onDismiss: () => setOpen(false) });
 
   return (
     <div className="menu-anchor" ref={rootRef}>

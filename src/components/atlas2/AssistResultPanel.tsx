@@ -4,6 +4,7 @@ import type { ManuscriptAssistAction, ManuscriptAssistResult } from "@/lib/atlas
 import { characterDelta, inlineDiff } from "@/lib/atlas2/inline-diff";
 import { writerText } from "@/lib/atlas2/studio-copy";
 import { Head, ProviderTag } from "./studio-shared";
+import { stripInlineMarkdown } from "@/lib/atlas2/ask-answer-format";
 
 const ASSIST_LABEL: Partial<Record<ManuscriptAssistAction, string>> = {
   "polish-sentence": "문장 다듬기",
@@ -57,7 +58,7 @@ export function AssistResultPanel({ session }: { session: AssistSession | null }
         </div>
       </header>
       {stale && <p className="uncertain">이 제안은 이전 선택 영역 기준입니다. 원고가 바뀌어 적용할 수 없으니, 문장을 다시 선택하고 제안을 새로 받으세요.</p>}
-      <p className={assist.available ? "assist-diagnosis" : "uncertain"}>{writerText(assist.diagnosis)}</p>
+      <p className={assist.available ? "assist-diagnosis" : "uncertain"}>{stripInlineMarkdown(writerText(assist.diagnosis))}</p>
       {assist.snapshot && (
         <blockquote className="assist-source">
           <span className="label">선택한 원문</span>

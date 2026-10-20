@@ -30,7 +30,7 @@ import { withAskRetrievalSources } from "@/lib/atlas2/ask-grounding";
 import { isOverviewWritten } from "@/lib/atlas2/overview-status";
 import { FE15, PENDING_INBOX_LABEL, writerText } from "@/lib/atlas2/studio-copy";
 import { defaultAskScope } from "@/lib/atlas2/ask-scope";
-import { formatAskAnswer, type AskSpan } from "@/lib/atlas2/ask-answer-format";
+import { formatAskAnswer, parseAskSpans, stripInlineMarkdown, type AskSpan } from "@/lib/atlas2/ask-answer-format";
 import { isOpenReviewIssue } from "@/lib/atlas2/review-issues";
 
 export type AssistantPanel = Exclude<DockPanel, "chapters">;
@@ -353,7 +353,7 @@ function BiblePanel({
           <ul className="revalidation-list">
             {revalidation.map((candidate) => (
               <li key={candidate.id}>
-                <span><b>{candidate.title}</b> {writerText(candidate.statement)}</span>
+                <span><b>{stripInlineMarkdown(candidate.title)}</b> {stripInlineMarkdown(writerText(candidate.statement))}</span>
                 {!readOnly && <button type="button" className="btn btn-sm" onClick={() => void mutate(candidate.id, "approve")}>여전히 맞아요</button>}
               </li>
             ))}
@@ -428,7 +428,7 @@ function BiblePanel({
                           </div>
                         </div>
                       ) : (
-                        <p className="bible-statement">{writerText(candidate.statement)}</p>
+                        <p className="bible-statement">{stripInlineMarkdown(writerText(candidate.statement))}</p>
                       )}
                       {candidate.supersedesCanonId && (
                         <p className="dock-note">
@@ -588,11 +588,11 @@ function AskPanel({ project, setProject, busy, setBusy, flash, readOnly, onJumpT
               readOnly={readOnly}
               onJumpToCitation={onJumpToCitation}
               onFollowUp={() => { setQ(a.question); setThreadId(a.threadId); setParentAnswerId(a.id); inputRef.current?.focus(); }}
-              onCopy={() => void navigator.clipboard.writeText(writerText(a.answer)).then(() => flash("답변을 복사했습니다."))}
+              onCopy={() => void navigator.clipboard.writeText(stripInlineMarkdown(writerText(a.answer))).then(() => flash("답변을 복사했습니다."))}
               onPin={() => void client.pinAnswer(project.id, a.id, !a.pinned).then((response) => {
                 setProject({ ...project, answers: project.answers.map((item) => item.id === a.id ? response.answer : item) });
               }).catch((error) => flash((error as Error).message, true))}
-              onSaveCanon={() => void client.createCanon(project.id, { title: a.question.slice(0, 40), statement: writerText(a.answer).slice(0, 220) })
+              onSaveCanon={() => void client.createCanon(project.id, { title: a.question.slice(0, 40), statement: stripInlineMarkdown(writerText(a.answer)).replace(/\s+/g, " ").slice(0, 220) })
                 .then((response) => { setProject(response.project); flash("답변을 설정집에 저장했습니다."); })
                 .catch((error) => flash((error as Error).message, true))}
             />
@@ -626,7 +626,7 @@ function AnswerCard({ a, spanIndex, readOnly, onJumpToCitation, onFollowUp, onCo
         {a.pinned && <span className="badge">고정됨</span>}
       </div>
       <div className="answer"><AskAnswerBody text={writerText(a.answer)} /></div>
-      {a.uncertainty && <p className="uncertain">{writerText(a.uncertainty)}</p>}
+      {a.uncertainty && <p className="uncertain"><AskSpans spans={parseAskSpans(writerText(a.uncertainty))} /></p>}
       {a.citations.length > 0 && (
         <div className="answer-cites">
           <button type="button" className="text-command" aria-expanded={citesOpen} onClick={() => setCitesOpen((value) => !value)}>
@@ -824,13 +824,10 @@ function AskAnswerBody({ text }: { text: string }) {
       {blocks.map((block, index) => {
         if (block.type === "heading") return <h4 key={index}>{block.text}</h4>;
         if (block.type === "list") {
-          return (
-            <ul key={index}>
-              {block.items.map((item, itemIndex) => (
-                <li key={itemIndex}><AskSpans spans={item} /></li>
-              ))}
-            </ul>
-          );
+          const items = block.items.map((item, itemIndex) => (
+            <li key={itemIndex}><AskSpans spans={item} /></li>
+          ));
+          return block.ordered ? <ol key={index}>{items}</ol> : <ul key={index}>{items}</ul>;
         }
         return <p key={index}><AskSpans spans={block.spans} /></p>;
       })}
@@ -870,7 +867,7 @@ function ReviewCard({
         </div>
         <ProviderTag fallback={r.fallback} />
       </header>
-      {r.summary && <p className="review-summary">{writerText(r.summary)}</p>}
+      {r.summary && <p className="review-summary"><AskSpans spans={parseAskSpans(writerText(r.summary))} /></p>}
       {r.coverage && r.coverage.reviewedCharacters !== r.coverage.totalCharacters && (
         <p className="uncertain">{r.coverage.reviewedCharacters.toLocaleString("ko-KR")} / {r.coverage.totalCharacters.toLocaleString("ko-KR")}자만 확인했습니다. 나머지 구간은 다시 점검하세요.</p>
       )}
@@ -894,8 +891,8 @@ function ReviewCard({
                 <span className={`sev ${i.severity}`}><span className="tick" />{SEVERITY_LABEL[i.severity] || "참고"}</span>
                 <span className="badge">{REVIEW_CATEGORY_LABEL[i.category]}</span>
               </div>
-              <strong className="review-issue-title">{writerText(i.title)}</strong>
-              <p className="review-issue-detail">{writerText(i.detail)}</p>
+              <strong className="review-issue-title">{stripInlineMarkdown(writerText(i.title))}</strong>
+              <p className="review-issue-detail"><AskSpans spans={parseAskSpans(writerText(i.detail))} /></p>
               {i.excerpt && (
                 <button type="button" className="review-excerpt cite-jump" title="원고에서 이 문장 보기" onClick={() => onJump?.({
                   ref: i.excerpt as string,

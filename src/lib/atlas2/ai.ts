@@ -5,6 +5,7 @@
 // (not a discarded cosmetic note). `fallback: true` is surfaced honestly to the UI.
 
 import { callLlm, extractJson, hasLlmFor } from "./llm";
+import { stripInlineMarkdown } from "./ask-answer-format";
 import { chatProviderForModel, firstAvailableChatCall, studioTaskChain } from "./models";
 import type { ChatProvider, Provider } from "./types";
 import {
@@ -559,7 +560,8 @@ export async function runReview(project: Project, draftLabel: string, draft: str
       detail,
       excerpt: typeof i.excerpt === "string" && i.excerpt.trim() ? i.excerpt.trim().slice(0, 240) : undefined,
       evidence: asStringArray(i.evidence, 4).filter((id) => approvedIds.has(id)),
-      suggestion: typeof i.suggestion === "string" && i.suggestion.trim() ? i.suggestion.trim() : undefined,
+      // Suggestions are inserted into the manuscript as-is; never carry markdown markers in.
+      suggestion: typeof i.suggestion === "string" && stripInlineMarkdown(i.suggestion).trim() ? stripInlineMarkdown(i.suggestion).trim() : undefined,
     });
   }
   const summary =
@@ -627,8 +629,10 @@ export async function runManuscriptAssist(input: {
   if (!parsed || typeof parsed.diagnosis !== "string") {
     return unavailable("AI 응답을 안전하게 읽지 못했습니다. 원문은 변경되지 않았습니다.");
   }
+  // Alternatives replace manuscript text; drop markdown markers the writer did not use.
+  const keepMarks = /\*\*|__|`/.test(input.selectedText);
   const alternatives = asStringArray(parsed.alternatives, 3)
-    .map((value) => value.trim())
+    .map((value) => (keepMarks ? value : stripInlineMarkdown(value)).trim())
     .filter((value, index, values) => value && value !== input.selectedText && values.indexOf(value) === index);
   const canonEvidence = asStringArray(parsed.canonEvidence, 6)
     .map((id) => canonById.get(id))
