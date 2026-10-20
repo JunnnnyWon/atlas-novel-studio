@@ -129,6 +129,13 @@ export function ChapterList({
     setDraggingId(null);
     if (!source) return;
     await patchChapter(source, { order: target.order });
+    // A move renumbers every chapter; reload the order instead of patching one row.
+    try {
+      const latest = await client.getProject(project.id);
+      setProject(mergeProjectMetadata(project, latest.project));
+    } catch {
+      // The next load shows the saved order.
+    }
   };
 
   const mergeWithNext = async (chapter: ManuscriptChapter) => {
