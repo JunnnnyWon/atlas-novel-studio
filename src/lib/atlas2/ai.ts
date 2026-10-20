@@ -10,7 +10,6 @@ import { chatProviderForModel, firstAvailableChatCall, studioTaskChain } from ".
 import type { ChatProvider, Provider } from "./types";
 import {
   classifyCanonSentence,
-  contextFallback,
   extractFallback,
   genesisFallback,
   inferGenre,
@@ -27,14 +26,19 @@ import {
   manuscriptOverviewMessages,
   manuscriptAssistMessages,
   reviewMessages,
+  type AskThreadTurn,
 } from "./prompts";
+import { inferAskKind, isAskVerdict } from "./ask-kinds";
 import { overviewContextBlock, seedAskSpans, withAskRetrievalSources } from "./ask-grounding";
-import { enforceGroundedAnswer } from "./citation-grounding";
-import { retrieveHybrid, type RetrievalMode } from "./retrieval";
-import { freshApprovedCanon } from "./source-lifecycle";
+import { allowedCitationIds, UNGROUNDED_ANSWER } from "./citation-grounding";
+import { retrieveHybrid, type CanonHit, type RetrievalMode, type SpanHit } from "./retrieval";
+import { freshApprovedCanon, retrievalSources } from "./source-lifecycle";
 import { throughOrderForReview } from "./temporal-canon";
 import { newId } from "./store";
 import type {
+  AskAnswerItem,
+  AskKind,
+  AskVerdict,
   CanonCandidate,
   CanonKind,
   ContextCitation,
@@ -427,83 +431,195 @@ export type ContextRun = {
   provider: Provider;
   fallback: boolean;
   retrievalMode: RetrievalMode;
+  kind: AskKind;
+  verdict: AskVerdict;
+  conclusion: string;
+  items: AskAnswerItem[];
+  gaps: string[];
+  followUps: string[];
 };
 
-export async function runContext(project: Project, question: string): Promise<ContextRun> {
+export type ContextRunOptions = {
+  kind?: AskKind;
+  thread?: AskThreadTurn[];
+  selection?: { chapterTitle: string; text: string };
+  scopeLabel?: string;
+};
+
+function cleanLine(value: unknown, max = 400): string {
+  return typeof value === "string" ? stripInlineMarkdown(value).replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+function cleanList(value: unknown, max: number, chars = 200): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value) {
+    const line = cleanLine(raw, chars);
+    if (line.length < 2 || seen.has(line)) continue;
+    seen.add(line);
+    out.push(line);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Plain text of a structured answer: legacy `answer` field, copy, saved canon. */
+export function structuredAnswerText(input: { conclusion: string; items: AskAnswerItem[]; gaps: string[] }): string {
+  const lines = [input.conclusion];
+  if (input.items.length) lines.push("", ...input.items.map((item) => `- ${item.label ? `${item.label}: ` : ""}${item.text}`));
+  if (input.gaps.length) lines.push("", `원고에 없는 것: ${input.gaps.join(" / ")}`);
+  return lines.join("\n").trim();
+}
+
+/**
+ * Keep only items whose citations exist in the retrieved evidence; items left
+ * without evidence move to gaps. The verdict can only get weaker, never stronger.
+ */
+export function groundStructuredAnswer(input: {
+  verdict: AskVerdict;
+  conclusion: string;
+  items: Array<{ text: string; label?: string; citationIds: string[] }>;
+  gaps: string[];
+  allowed: Set<string>;
+}): { verdict: AskVerdict; items: AskAnswerItem[]; gaps: string[] } {
+  const items: AskAnswerItem[] = [];
+  const gaps = [...input.gaps];
+  for (const item of input.items) {
+    const citationIds = Array.from(new Set(item.citationIds.filter((id) => input.allowed.has(id))));
+    if (citationIds.length) items.push({ ...item, citationIds });
+    else if (!gaps.includes(item.text)) gaps.push(item.text);
+  }
+  let verdict = input.verdict;
+  if (!items.length) verdict = "unknown";
+  else if (verdict === "confirmed" && items.length < input.items.length) verdict = "partial";
+  else if (verdict === "unknown") verdict = "partial";
+  return { verdict, items, gaps: gaps.slice(0, 6) };
+}
+
+function fallbackStructured(
+  canonHits: CanonHit[],
+  spanHits: SpanHit[],
+  overview: string,
+): Pick<ContextRun, "verdict" | "conclusion" | "items" | "gaps" | "followUps"> {
+  const items: AskAnswerItem[] = [
+    ...canonHits.slice(0, 4).map((hit) => ({ text: hit.canon.statement, citationIds: [hit.canon.id], label: "설정" })),
+    ...spanHits.slice(0, 4).map((hit) => ({ text: hit.span.text.slice(0, 160), citationIds: [hit.span.id], label: hit.sourceLabel })),
+  ];
+  if (!items.length && overview.trim()) items.push({ text: overview.trim().slice(0, 200), citationIds: ["overview"], label: "개요" });
+  return {
+    verdict: items.length ? "partial" : "unknown",
+    conclusion: items.length
+      ? "AI 답변을 받지 못해 관련 근거만 모았습니다. 아래 근거를 직접 확인해 주세요."
+      : "이 질문에 대한 근거를 개요·원고·설정에서 찾지 못했습니다.",
+    items,
+    gaps: items.length ? [] : ["관련 원고나 확인한 설정"],
+    followUps: [],
+  };
+}
+
+export async function runContext(project: Project, question: string, options: ContextRunOptions = {}): Promise<ContextRun> {
+  const kind = options.kind ?? inferAskKind(question, Boolean(options.selection));
   const grounded = withAskRetrievalSources(project);
   const overview = overviewContextBlock(project);
-  const retrieved = await retrieveHybrid(grounded, question, 8, 8);
+  // Follow-ups like "그 사람은?" carry no names: search with the thread's last question too.
+  const lastTurn = options.thread?.at(-1);
+  const retrievalQuery = [
+    lastTurn ? `${lastTurn.question} ${lastTurn.conclusion}` : "",
+    options.selection?.text.slice(0, 400) || "",
+    question,
+  ].join(" ").trim();
+  const retrieved = await retrieveHybrid(grounded, retrievalQuery, 8, 8);
   const canonHits = retrieved.canonHits;
-  const spanHits = seedAskSpans(grounded, retrieved.spanHits, question);
+  const spanHits = seedAskSpans(grounded, retrieved.spanHits, retrievalQuery);
   const mode = retrieved.mode;
   const canonById = new Map(canonHits.map((h) => [h.canon.id, h.canon]));
   const spanById = new Map(spanHits.map((h) => [h.span.id, h.span]));
+  const allowedIds = allowedCitationIds(grounded, overview);
 
-  const wrap = (run: Omit<ContextRun, "grounded"> & { grounded?: boolean }): ContextRun => {
-    const enforced = enforceGroundedAnswer({
-      project: grounded,
-      overview,
-      answer: run.answer,
-      citations: run.citations,
-      uncertainty: run.uncertainty,
-    });
-    return { ...run, ...enforced };
+  const citationFor = (id: string): ContextCitation | null => {
+    if (id === "overview") return overview ? { ref: "개요", kind: "source", id: "overview", text: overview } : null;
+    const canon = canonById.get(id) ?? freshApprovedCanon(grounded).find((item) => item.id === id);
+    if (canon) return { ref: `canon·${canon.kind}`, kind: "canon", id: canon.id, text: canon.statement };
+    const span = spanById.get(id) ?? retrievalSources(grounded).flatMap((source) => source.spans).find((item) => item.id === id);
+    return span ? { ref: span.id, kind: "source", id: span.id, text: span.text } : null;
   };
-  const fallback = (): ContextRun => {
-    const f = contextFallback(canonHits, spanHits, overview);
-    return wrap({ ...f, provider: "local", fallback: true, retrievalMode: mode });
-  };
-  if (process.env.ATLAS2_E2E_STUB === "1") {
-    return wrap({
-      answer: overview || "테스트 답변",
-      citations: overview ? [{ ref: "개요", kind: "source", id: "overview", text: overview }] : [],
-      provider: "local",
-      fallback: true,
+
+  const finish = (structured: Pick<ContextRun, "verdict" | "conclusion" | "items" | "gaps" | "followUps">, meta: { provider: Provider; fallback: boolean }): ContextRun => {
+    const groundedAnswer = groundStructuredAnswer({ ...structured, allowed: allowedIds });
+    const citationIds = Array.from(new Set(groundedAnswer.items.flatMap((item) => item.citationIds)));
+    const citations = citationIds.map(citationFor).filter((citation): citation is ContextCitation => Boolean(citation));
+    const items = groundedAnswer.items.map((item) => ({ ...item, citationIds: item.citationIds.filter((id) => citations.some((c) => c.id === id)) }))
+      .filter((item) => item.citationIds.length > 0);
+    const verdict: AskVerdict = items.length ? groundedAnswer.verdict : "unknown";
+    const conclusion = verdict === "unknown" && !items.length && structured.conclusion.trim().length < 2
+      ? UNGROUNDED_ANSWER
+      : structured.conclusion;
+    const answerText = structuredAnswerText({ conclusion, items, gaps: groundedAnswer.gaps });
+    return {
+      answer: answerText,
+      citations,
+      grounded: citations.length > 0,
+      uncertainty: groundedAnswer.gaps.length ? groundedAnswer.gaps.join(" / ") : undefined,
+      provider: meta.provider,
+      fallback: meta.fallback,
       retrievalMode: mode,
-    });
+      kind,
+      verdict,
+      conclusion,
+      items,
+      gaps: groundedAnswer.gaps,
+      followUps: structured.followUps.slice(0, 3),
+    };
+  };
+
+  const fallback = () => finish(fallbackStructured(canonHits, spanHits, overview), { provider: "local", fallback: true });
+  if (process.env.ATLAS2_E2E_STUB === "1") {
+    return finish({
+      verdict: overview ? "confirmed" : "unknown",
+      conclusion: overview ? "테스트 답변입니다." : "",
+      items: overview ? [{ text: overview.slice(0, 160), citationIds: ["overview"], label: "개요" }] : [],
+      gaps: [],
+      followUps: ["이어서 물어볼 질문"],
+    }, { provider: "local", fallback: true });
   }
   if (!hasLlmFor("context")) return fallback();
 
-  const res = await callLlm(contextMessages(question, canonHits, spanHits, overview), {
+  const res = await callLlm(contextMessages(question, canonHits, spanHits, overview, { ...options, kind }), {
     task: "context",
     json: true,
-    temperature: 0.3,
-    maxTokens: 1400,
+    temperature: 0.2,
+    maxTokens: 2400,
     timeoutMs: 90_000,
-    requireKeys: ["answer"],
+    requireKeys: ["conclusion"],
     projectId: project.id,
   });
   if (!res.ok) return fallback();
-  const parsed = extractJson<{ answer?: string; citations?: unknown[]; uncertainty?: string }>(res.content);
-  if (!parsed || typeof parsed.answer !== "string" || parsed.answer.trim().length < 2) return fallback();
-
-  const citations: ContextCitation[] = [];
-  if (Array.isArray(parsed.citations)) {
-    for (const raw of parsed.citations) {
-      if (!raw || typeof raw !== "object") continue;
-      const c = raw as Record<string, unknown>;
-      const id = typeof c.id === "string" ? c.id : "";
-      if ((id === "overview" || c.kind === "overview") && overview) {
-        citations.push({ ref: "개요", kind: "source", id: "overview", text: overview });
-        continue;
-      }
-      const canon = canonById.get(id);
-      if (canon) {
-        citations.push({ ref: `canon·${canon.kind}`, kind: "canon", id: canon.id, text: canon.statement });
-        continue;
-      }
-      const span = spanById.get(id);
-      if (span) citations.push({ ref: span.id, kind: "source", id: span.id, text: span.text });
-    }
-  }
-  return wrap({
-    answer: parsed.answer.trim(),
-    citations,
-    uncertainty: typeof parsed.uncertainty === "string" && parsed.uncertainty.trim() ? parsed.uncertainty.trim() : undefined,
-    provider: chatProviderOf(res),
-    fallback: false,
-    retrievalMode: mode,
-  });
+  const parsed = extractJson<{
+    verdict?: unknown; conclusion?: unknown; items?: unknown; gaps?: unknown; followUps?: unknown;
+  }>(res.content);
+  const conclusion = cleanLine(parsed?.conclusion, 400);
+  if (!parsed || conclusion.length < 2) return fallback();
+  const items = Array.isArray(parsed.items)
+    ? parsed.items.slice(0, 12).flatMap((raw) => {
+      if (!raw || typeof raw !== "object") return [];
+      const item = raw as Record<string, unknown>;
+      const text = cleanLine(item.text, 300);
+      if (text.length < 2) return [];
+      const citationIds = Array.isArray(item.citationIds)
+        ? item.citationIds.filter((id): id is string => typeof id === "string").map((id) => id.replace(/^canon:/, "").trim())
+        : [];
+      const label = cleanLine(item.label, 40);
+      return [{ text, citationIds, ...(label ? { label } : {}) }];
+    })
+    : [];
+  return finish({
+    verdict: isAskVerdict(parsed.verdict) ? parsed.verdict : "partial",
+    conclusion,
+    items,
+    gaps: cleanList(parsed.gaps, 6),
+    followUps: cleanList(parsed.followUps, 3, 80),
+  }, { provider: chatProviderOf(res), fallback: false });
 }
 
 // --- Review ------------------------------------------------------------------

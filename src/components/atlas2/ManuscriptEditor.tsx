@@ -35,6 +35,7 @@ import {
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { parseEpisodeHeading, splitTargetIndexes } from "@/lib/atlas2/episode-headings";
+import { requestAsk } from "@/lib/atlas2/ask-request";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice } from "./studio-shared";
@@ -76,12 +77,14 @@ function AssistActionButtons({
   assistBusy,
   readOnly,
   onAssist,
+  onAsk,
   placement = "top",
 }: {
   selection: EditorSelection | null;
   assistBusy: ManuscriptAssistAction | null;
   readOnly: boolean;
   onAssist: (action: ManuscriptAssistAction) => void;
+  onAsk?: () => void;
   placement?: "top" | "bottom";
 }) {
   if (readOnly) return null;
@@ -104,6 +107,11 @@ function AssistActionButtons({
         {assistBusy === secondary.key ? <span className="spinner" /> : null}
         {secondary.label}
       </button>
+      {onAsk && (
+        <button type="button" className="btn btn-sm" onClick={onAsk} disabled={!selection} data-testid="ask-selection" title="고른 문단을 앞 회차 원고·설정과 대조해 물어봅니다">
+          이 부분 물어보기
+        </button>
+      )}
       <Menu items={items} ariaLabel="AI 도움 더보기" triggerClassName="btn btn-sm" placement={placement} disabled={disabled}>
         {assistBusy && assistBusy !== primary.key && assistBusy !== secondary.key ? <span className="spinner" /> : null}
         더보기
@@ -617,7 +625,7 @@ export function ManuscriptEditor({
   onIssueJump?: (issue: ReviewIssue) => void;
   onAssistSession?: (session: AssistSession | null) => void;
   onOpenAssistPanel?: () => void;
-  onOpenPanel?: (panel: "overview" | "canon") => void;
+  onOpenPanel?: (panel: "overview" | "canon" | "ask") => void;
 }) {
   const requested = chapterId
     ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
@@ -1303,6 +1311,15 @@ export function ManuscriptEditor({
     }
   };
 
+  const askAboutSelection = () => {
+    if (!active || !selection || selection.text.trim().length < 2) return;
+    requestAsk({
+      selection: { chapterId: active.id, start: selection.start, end: selection.end, text: selection.text.slice(0, 2000) },
+      kind: "scene",
+    });
+    onOpenPanel?.("ask");
+  };
+
   const splitHere = () => {
     if (!editor) return;
     void splitAtBlock(editor.state.selection.$from.index(0));
@@ -1565,6 +1582,7 @@ export function ManuscriptEditor({
                       assistBusy={assistBusy}
                       readOnly={readOnly}
                       onAssist={(action) => void requestAssist(action)}
+                      onAsk={askAboutSelection}
                       placement="bottom"
                     />
                   </div>
@@ -1609,6 +1627,7 @@ export function ManuscriptEditor({
                   assistBusy={assistBusy}
                   readOnly={readOnly}
                   onAssist={(action) => void requestAssist(action)}
+                  onAsk={askAboutSelection}
                 />
               </div>
             ) : (

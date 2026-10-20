@@ -122,6 +122,12 @@ describe("reviewMessages", () => {
 });
 
 describe("contextMessages", () => {
+  it("uses per-kind guidance", () => {
+    const user = contextMessages("누가 알아?", [], [], "", { kind: "knowledge", scopeLabel: "3화까지" }).at(-1)?.content || "";
+    expect(user).toContain("누가 무엇을 아는가 · 3화까지");
+    expect(user).toContain("'안다: …'");
+  });
+
   it("answers from saved overview even when no canon is approved", () => {
     const user = contextMessages(
       "무슨 내용인지 설명해줘.",
@@ -133,7 +139,8 @@ describe("contextMessages", () => {
     expect(user).toContain("왕관을 잃은 한서아");
     expect(user).toContain("승인 설정이 비어 있어도 개요·원고에 있는 내용으로 답하세요");
     expect(user).toContain("knowledge·relationship");
-    expect(user).toContain("문단을 빈 줄로 나누고");
-    expect(user).toContain("**강조**");
+    expect(user).toContain("\"verdict\": \"confirmed|partial|unknown\"");
+    expect(user).toContain("마크다운 기호(**, #, -)는 쓰지 마세요");
+    expect(user).not.toContain("[이전 대화");
   });
 });
