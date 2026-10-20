@@ -33,7 +33,7 @@ jobs:
       - name: Install
         run: npm ci
       - name: npm audit high
-        run: npm audit --audit-level=high
+        run: npm run audit:gate
       - name: Install Postgres client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Apply SQL migrations

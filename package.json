@@ -11,6 +11,7 @@
     "start:docker": "set -a; [ ! -f env ] || . ./env; set +a; DATABASE_URL=${DATABASE_URL:-postgresql://atlas:atlas@localhost:54329/atlas} ATLAS_RETRIEVAL_MODE=${ATLAS_RETRIEVAL_MODE:-postgres} ATLAS_VECTOR_RETRIEVAL_MODE=${ATLAS_VECTOR_RETRIEVAL_MODE:-pgvector} npm run start",
     "test": "vitest run",
     "lint": "eslint src --max-warnings=0",
+    "audit:gate": "node scripts/audit-gate.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "e2e:smoke": "node scripts/e2e-localhost-smoke.mjs",
     "e2e:api-smoke": "node scripts/e2e-atlas2-api-smoke.mjs",
@@ -91,6 +92,6 @@
     "eslint-config-next": "^15.3.0",
     "playwright": "^1.62.0",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }
