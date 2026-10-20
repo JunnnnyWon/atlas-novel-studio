@@ -304,7 +304,7 @@ describe("atlas model router", () => {
       temperature?: number;
       reasoning_effort?: string;
     };
-    expect(body.reasoning_effort).toBe("high");
+    expect(body.reasoning_effort).toBe("medium");
     expect(body.thinking).toBeUndefined();
     expect(body.temperature).toBeUndefined();
   });
