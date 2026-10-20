@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { createImportBatch, listImportBatches, type ImportDestination, type ImportItemInput } from "@/lib/atlas2/imports";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({ batches: await listImportBatches(id, auth.actor.userId) });
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -28,3 +29,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
 }
+
+export const POST = trackRoute("import.batch_created", handlePOST, {
+  requestJson: true,
+  props: ({ requestBody }) => ({
+    destination: field(requestBody, "destination"),
+    files: lengthOf(field(requestBody, "items")),
+    bytes: (field<Array<{ size?: number }>>(requestBody, "items") ?? []).reduce((sum, item) => sum + (Number(item.size) || 0), 0),
+  }),
+});

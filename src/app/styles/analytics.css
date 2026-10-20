@@ -1,0 +1,80 @@
+/* Consent gate, onboarding survey, feedback, NPS and legal pages. */
+
+.consent-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  cursor: pointer;
+}
+.consent-row input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.consent-row span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.consent-row strong { font-size: var(--text-md); font-weight: 600; }
+.consent-row small { color: var(--text-3); font-size: var(--text-sm); line-height: var(--leading-snug); }
+.consent-row .text-command { align-self: flex-start; font-size: var(--text-sm); }
+.consent-all { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.consent-divider { height: 1px; margin: var(--space-1) 0; background: var(--border); }
+
+.survey { display: flex; flex-direction: column; gap: var(--space-5); }
+.survey-question { border: 0; padding: 0; margin: 0; min-width: 0; }
+.survey-question legend { margin-bottom: var(--space-2); font-size: var(--text-md); font-weight: 600; }
+.survey-options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.survey-option {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.survey-option:hover { border-color: var(--border-strong); color: var(--text); }
+.survey-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+
+.feedback-form { display: flex; flex-direction: column; gap: var(--space-3); }
+.feedback-form .segmented-control { flex-wrap: wrap; }
+.feedback-thanks { color: var(--text-2); font-size: var(--text-md); line-height: var(--leading-snug); }
+.feedback-launcher {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 40;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 12%);
+}
+@media (max-width: 640px) {
+  .feedback-launcher { right: var(--space-3); bottom: var(--space-3); }
+}
+
+.nps-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: var(--space-1); margin-bottom: var(--space-3); }
+.nps-scale button {
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.nps-scale button[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+
+.legal-page { max-width: 760px; margin: 0 auto; padding: var(--space-10) var(--space-5) var(--space-12); color: var(--text); }
+.legal-page header { margin-bottom: var(--space-8); }
+.legal-page h1 { font-size: var(--text-2xl, 28px); margin-bottom: var(--space-2); }
+.legal-page h2 { margin: var(--space-8) 0 var(--space-3); font-size: var(--text-lg); }
+.legal-page p, .legal-page li { color: var(--text-2); font-size: var(--text-md); line-height: 1.75; }
+.legal-page ul, .legal-page ol { padding-left: 1.25em; display: flex; flex-direction: column; gap: var(--space-1); }
+.legal-page table { width: 100%; border-collapse: collapse; margin: var(--space-3) 0; font-size: var(--text-sm); }
+.legal-page th, .legal-page td { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); text-align: left; vertical-align: top; line-height: 1.6; }
+.legal-page th { background: var(--surface); font-weight: 600; }
+.legal-page .legal-meta { color: var(--text-3); font-size: var(--text-sm); }
+.legal-page nav { display: flex; gap: var(--space-4); margin-top: var(--space-3); font-size: var(--text-sm); }
+
+.gate-legal { margin-top: var(--space-3); color: var(--text-3); font-size: var(--text-sm); line-height: var(--leading-snug); text-align: center; }
+.gate-legal a { color: inherit; text-decoration: underline; }

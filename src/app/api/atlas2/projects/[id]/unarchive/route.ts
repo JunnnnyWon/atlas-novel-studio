@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { restoreArchivedProject } from "@/lib/atlas2/store";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -16,3 +17,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   return NextResponse.json({ ok: true });
 }
+
+export const POST = trackRoute("project.unarchived", handlePOST);

@@ -8,11 +8,12 @@ import {
   MAX_MANUSCRIPT_CHARS,
   suggestManuscriptTitles,
 } from "@/lib/atlas2/text";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
   const auth = await requireAtlas2Actor(request);
@@ -69,3 +70,18 @@ export async function POST(request: Request) {
     warnings: manuscriptPreviewWarnings(extracted.kind, extracted.text),
   });
 }
+
+export const POST = trackRoute("import.previewed", handlePOST, {
+  responseJson: true,
+  props: ({ responseBody }) => {
+    const warnings = (field<string[]>(responseBody, "warnings") ?? []);
+    return {
+      kind: field(responseBody, "kind"),
+      chars: field(responseBody, "characterCount"),
+      bytes: field(responseBody, "size"),
+      warnings: warnings.length,
+      multiEpisodeWarning: warnings.some((warning) => warning.includes("회차 제목") || warning.includes("한 화 분량")),
+      titleSource: field(responseBody, "suggestionSource"),
+    };
+  },
+});

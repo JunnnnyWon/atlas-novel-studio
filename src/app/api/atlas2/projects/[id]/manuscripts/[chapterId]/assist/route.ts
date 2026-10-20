@@ -6,6 +6,7 @@ import { createAssistSnapshot, publicAssistSnapshot } from "@/lib/atlas2/assist-
 import { findChapter } from "@/lib/atlas2/manuscript";
 import { getProject } from "@/lib/atlas2/store";
 import type { ManuscriptAssistAction, ManuscriptAssistResult } from "@/lib/atlas2/types";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ const ACTIONS: ManuscriptAssistAction[] = [
   "redundancy-diagnose",
 ];
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> }
 ) {
@@ -95,3 +96,19 @@ export async function POST(
   result.snapshot = publicAssistSnapshot(stored);
   return NextResponse.json({ result });
 }
+
+export const POST = trackRoute("assist.requested", handlePOST, {
+  requestJson: true,
+  responseJson: true,
+  props: ({ requestBody, responseBody }) => {
+    const start = Number(field(requestBody, "start") ?? 0);
+    const end = Number(field(requestBody, "end") ?? 0);
+    return {
+      action: field(requestBody, "action"),
+      selectionChars: Number.isFinite(end - start) ? Math.max(0, end - start) : undefined,
+      provider: field(responseBody, "result", "provider"),
+      fallback: field(responseBody, "result", "fallback"),
+      alternatives: lengthOf(field(responseBody, "result", "alternatives")),
+    };
+  },
+});

@@ -1,3 +1,5 @@
+import { purgeExpiredLlmTraces } from "./atlas-analytics";
+
 export type LlmTraceMessage = { role: string; content: string };
 
 export type LlmTraceRecord = {
@@ -116,6 +118,7 @@ export async function recordLlmTrace(input: {
     };
     if (process.env.DATABASE_URL?.trim()) {
       await persistPostgres(trace);
+      void purgeExpiredLlmTraces();
     } else {
       memoryTraces.unshift(trace);
       if (memoryTraces.length > 200) memoryTraces.length = 200;

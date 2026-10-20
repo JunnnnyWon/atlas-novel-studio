@@ -239,3 +239,19 @@
   .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-top { flex-direction: column; align-items: flex-start; }
 }
+
+.admin-filters button[aria-pressed="true"] {
+  background: #1c1b18;
+  color: #f3f0e8;
+}
+.admin-filters label { display: inline-flex; align-items: center; gap: 6px; }
+.admin-filters .admin-linkish {
+  border: 1px solid var(--admin-line);
+  background: #fff;
+  padding: 6px 10px;
+  text-decoration: none;
+  color: inherit;
+}
+.admin-cohort td { text-align: center; min-width: 44px; }
+.admin-cohort td:first-child, .admin-cohort td:nth-child(2) { text-align: left; }
+.admin-bars > strong { display: block; margin: 10px 0 4px; font-size: 12px; }

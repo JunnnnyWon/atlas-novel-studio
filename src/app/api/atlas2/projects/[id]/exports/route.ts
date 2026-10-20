@@ -12,6 +12,7 @@ import {
 } from "@/lib/atlas2/export";
 import { isExportPreset, resolveExportInclude, type ExportInclude } from "@/lib/atlas2/export-presets";
 import { getProject } from "@/lib/atlas2/store";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ function disposition(projectTitle: string, ext: string) {
   return `attachment; filename="${asciiName}.${ext}"; filename*=UTF-8''${encodeURIComponent(rawName)}.${ext}`;
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -85,3 +86,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     },
   });
 }
+
+export const POST = trackRoute("export.created", handlePOST, {
+  requestJson: true,
+  props: ({ requestBody }) => ({
+    format: field(requestBody, "format") ?? "docx",
+    preset: field(requestBody, "preset"),
+    chapters: lengthOf(field(requestBody, "chapterIds")),
+    firstN: field(requestBody, "firstN"),
+    includeUnverifiedCanon: field(requestBody, "includeUnverifiedCanon"),
+    route: "package",
+  }),
+});

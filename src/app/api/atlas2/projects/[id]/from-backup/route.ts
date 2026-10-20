@@ -3,11 +3,12 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { parseJsonBackup, projectFromBackup } from "@/lib/atlas2/backup";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -29,3 +30,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const restored = await saveProject(projectFromBackup(parsed.backup, existing), auth.actor.userId);
   return NextResponse.json({ project: stripManuscriptBodies(restored) });
 }
+
+export const POST = trackRoute("project.restored_from_backup", handlePOST);

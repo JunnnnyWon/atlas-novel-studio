@@ -3,11 +3,12 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { mergeAdjacentChapters } from "@/lib/atlas2/manuscript";
 import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> },
 ) {
@@ -39,3 +40,5 @@ export async function POST(
     chapter: { id: result.chapter.id, version: result.chapter.version, updatedAt: result.chapter.updatedAt },
   });
 }
+
+export const POST = trackRoute("chapter.merged", handlePOST);

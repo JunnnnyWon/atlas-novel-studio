@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { removeProjectMember, updateProjectMemberRole } from "@/lib/atlas2/store";
 import type { AtlasProjectRole } from "@/lib/atlas-auth";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 type RouteParams = { params: Promise<{ id: string; userId: string }> };
 
@@ -16,7 +17,7 @@ function membershipError(error: unknown) {
   throw error;
 }
 
-export async function PATCH(request: Request, { params }: RouteParams) {
+async function handlePATCH(request: Request, { params }: RouteParams) {
   const { id, userId } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -33,7 +34,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   }
 }
 
-export async function DELETE(request: Request, { params }: RouteParams) {
+async function handleDELETE(request: Request, { params }: RouteParams) {
   const { id, userId } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -46,3 +47,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     return membershipError(error);
   }
 }
+
+export const PATCH = trackRoute("member.role_changed", handlePATCH);
+
+export const DELETE = trackRoute("member.removed", handleDELETE);

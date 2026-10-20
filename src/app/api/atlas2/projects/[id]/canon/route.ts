@@ -6,6 +6,7 @@ import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { listCanonPage } from "@/lib/atlas2/project-pages";
 import { parseOptionalOrder } from "@/lib/atlas2/temporal-canon";
 import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json(page);
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -148,3 +149,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   return NextResponse.json({ project: stripManuscriptBodies(savedAfter), candidate });
 }
+
+export const POST = trackRoute("canon.decided", handlePOST, {
+  requestJson: true,
+  responseJson: true,
+  name: ({ requestBody }) => {
+    const action = String(field(requestBody, "action") ?? "unknown").replace(/[^a-z]+/g, "_");
+    return `canon.${action || "unknown"}`;
+  },
+  props: ({ responseBody }) => ({
+    kind: field(responseBody, "candidate", "kind"),
+    origin: field(responseBody, "candidate", "origin"),
+    status: field(responseBody, "candidate", "status"),
+    confidence: field(responseBody, "candidate", "confidence"),
+  }),
+});

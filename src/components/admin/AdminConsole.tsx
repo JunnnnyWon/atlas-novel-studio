@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AdminGrowth } from "./AdminGrowth";
 import { AdminInspectPanel } from "./AdminInspectPanel";
 
-type Tab = "home" | "users" | "ai" | "activity" | "infra";
+type Tab = "home" | "growth" | "users" | "ai" | "activity" | "infra";
 
 type Overview = {
   generatedAt: string;
@@ -25,6 +26,7 @@ type HealthPayload = { health: { authMode: string }; ready: { status: string; ch
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "home", label: "관제탑" },
+  { id: "growth", label: "성장 지표" },
   { id: "users", label: "사용자·작품" },
   { id: "ai", label: "AI 운영" },
   { id: "activity", label: "활동 로그" },
@@ -276,6 +278,8 @@ export function AdminConsole() {
             </section>
           </>
         )}
+
+        {tab === "growth" && <AdminGrowth />}
 
         {tab === "users" && (
           <>

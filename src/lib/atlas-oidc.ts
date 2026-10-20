@@ -3,6 +3,7 @@ import { signAtlasSessionToken, type AtlasProjectRole, type AtlasSessionTokenPay
 import { resolveMembershipStore, type MembershipStore, type ProjectMembership } from "./atlas-memberships";
 import { acceptPendingAtlas2Invitations, ensureAtlas2User } from "./atlas2/store";
 import { recordOpsEvent } from "./atlas-ops-events";
+import { trackServerEvent } from "./atlas-analytics";
 
 export type OidcEnv = Record<string, string | undefined>;
 
@@ -357,6 +358,7 @@ export async function completeOidcCallback(input: OidcCallbackInput): Promise<Oi
   });
   await acceptPendingAtlas2Invitations(userId, email || undefined);
   await recordOpsEvent({ type: "auth.login", actorUserId: userId, tenantId: config.tenantId });
+  await trackServerEvent(input.request, "auth.login", { userId, props: { provider: "google", emailVerified: userInfo.email_verified === true } });
 
   const store = input.membershipStore ?? resolveMembershipStore({ env: input.env });
   const storedMemberships = await store.findMembershipsForIdentity({

@@ -70,7 +70,8 @@ describe("admin overview API", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.kpis).toHaveLength(6);
-    expect(body.policy.manuscriptTextStored).toBe(false);
+    expect(body.policy.manuscriptTextStored).toBe(true);
+    expect(body.policy.llmTraceRetentionDays).toEqual({ default: 30, withAiContentConsent: 365 });
     expect(body.policy.secretValuesStored).toBe(false);
     expect(JSON.stringify(body)).not.toContain("sk-");
     expect(JSON.stringify(body)).not.toContain("원문이 들어가면 안 된다");

@@ -8,6 +8,7 @@ import {
   type AtlasWorkspaceAccessAction,
 } from "@/lib/atlas-auth";
 import { projectRoleForUser } from "./store";
+import { rememberRequestActor } from "@/lib/atlas-route-tracking";
 
 export type Atlas2Actor = {
   userId: string;
@@ -27,15 +28,18 @@ export async function requireAtlas2Actor(request: Request): Promise<
   if (mode === "session") {
     const auth = await authenticateAtlasSessionRequest(request);
     if (!auth.ok) return { ok: false, response: unauthorizedAtlasResponse(auth) };
+    rememberRequestActor(request, auth.userId!);
     return { ok: true, actor: { userId: auth.userId!, mode: "session" } };
   }
 
   const auth = authorizeAtlasRequest(request);
   if (!auth.ok) return { ok: false, response: unauthorizedAtlasResponse(auth) };
+  const userId = mode === "beta-token" ? "atlas-beta-operator" : "atlas-local-user";
+  rememberRequestActor(request, userId);
   return {
     ok: true,
     actor: {
-      userId: mode === "beta-token" ? "atlas-beta-operator" : "atlas-local-user",
+      userId,
       mode,
     },
   };

@@ -5,13 +5,15 @@ import { createRecoveryDraft, recoveryFeatureOn } from "@/lib/atlas2/recovery-dr
 import { softDeleteChapter } from "@/lib/atlas2/source-lifecycle";
 import { Atlas2WriteConflictError, getChapterRecord, getProject, saveProject } from "@/lib/atlas2/store";
 import type { ChapterWorkflowStatus, ManuscriptRichContent } from "@/lib/atlas2/types";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
+import { recordWritingDelta } from "@/lib/atlas-analytics";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteParams = { params: Promise<{ id: string; chapterId: string }> };
 
-export async function GET(request: Request, { params }: RouteParams) {
+async function handleGET(request: Request, { params }: RouteParams) {
   const { id, chapterId } = await params;
   const auth = await requireAtlas2Project(request, id, "read");
   if (!auth.ok) return auth.response;
@@ -93,7 +95,7 @@ async function conflictResponse(input: {
   }, { status: 409 });
 }
 
-export async function PATCH(request: Request, { params }: RouteParams) {
+async function handlePATCH(request: Request, { params }: RouteParams) {
   const { id, chapterId } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -128,6 +130,8 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     return NextResponse.json({ error: "한 회차 원고는 50만 자까지 저장할 수 있습니다." }, { status: 413 });
   }
   const current = findChapter(project, chapterId);
+  // updateChapter mutates the chapter in place; keep the pre-save text for the writing-volume delta.
+  const beforeContent = current?.content || "";
   const result = updateChapter({
     project,
     chapterId,
@@ -164,6 +168,15 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   }
   try {
     await saveProject(project, auth.actor.userId);
+    if (typeof result.chapter.content === "string" && result.chapter.content !== beforeContent) {
+      void recordWritingDelta({
+        userId: auth.actor.userId,
+        projectId: id,
+        chapterId,
+        before: beforeContent,
+        after: result.chapter.content,
+      });
+    }
     return NextResponse.json(slimChapter(result.chapter));
   } catch (error) {
     if (error instanceof Atlas2WriteConflictError) {
@@ -188,7 +201,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   }
 }
 
-export async function DELETE(request: Request, { params }: RouteParams) {
+async function handleDELETE(request: Request, { params }: RouteParams) {
   const { id, chapterId } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -215,3 +228,38 @@ export async function DELETE(request: Request, { params }: RouteParams) {
   }
   return NextResponse.json({ project: await saveProject(project, auth.actor.userId) });
 }
+
+export const GET = trackRoute("chapter.opened", handleGET, {
+  responseJson: true,
+  props: ({ responseBody }) => ({
+    chars: lengthOf(field(responseBody, "chapter", "content")),
+    workflowStatus: field(responseBody, "chapter", "workflowStatus"),
+    version: field(responseBody, "chapter", "version"),
+  }),
+});
+
+export const PATCH = trackRoute("chapter.saved", handlePATCH, {
+  requestJson: true,
+  // Autosaves are counted in atlas_writing_daily; only deliberate saves and
+  // metadata changes become events.
+  name: ({ requestBody, status }) => {
+    if (status >= 400) return "chapter.saved";
+    const checkpoint = field<string>(requestBody, "checkpoint");
+    if (checkpoint === "manual") return "chapter.version_saved";
+    if (checkpoint === "conflict-recovery") return "chapter.conflict_recovered";
+    if (field(requestBody, "workflowStatus") !== undefined) return "chapter.status_changed";
+    if (field(requestBody, "order") !== undefined) return "chapter.reordered";
+    if (["targetCharacters", "deadlineAt", "publishedAt", "povCharacter", "chapterGoal", "authorNote", "hookNote"]
+      .some((key) => field(requestBody, key) !== undefined)) return "chapter.meta_updated";
+    return null;
+  },
+  props: ({ requestBody }) => ({
+    workflowStatus: field(requestBody, "workflowStatus"),
+    targetCharacters: field(requestBody, "targetCharacters"),
+    hasDeadline: field(requestBody, "deadlineAt") != null ? true : undefined,
+  }),
+});
+
+export const DELETE = trackRoute("chapter.deleted", handleDELETE, {
+  props: ({ url }) => ({ permanent: url.searchParams.get("permanent") === "1" }),
+});

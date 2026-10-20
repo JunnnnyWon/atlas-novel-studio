@@ -3,6 +3,7 @@ import { listArchivedProjects, listProjects, newId, saveProject } from "@/lib/at
 import { runGenesis } from "@/lib/atlas2/ai";
 import type { Project } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Actor } from "@/lib/atlas2/access";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ projects });
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
   const auth = await requireAtlas2Actor(request);
@@ -62,3 +63,16 @@ export async function POST(request: Request) {
   const saved = await saveProject(project, auth.actor.userId);
   return NextResponse.json({ project: saved, provider: run.provider, fallback: run.fallback });
 }
+
+export const POST = trackRoute("project.created", handlePOST, {
+  responseJson: true,
+  ids: ({ responseBody }) => ({ projectId: field(responseBody, "project", "id") }),
+  props: ({ responseBody }) => ({
+    mode: "idea",
+    provider: field(responseBody, "provider"),
+    fallback: field(responseBody, "fallback"),
+    genre: field(responseBody, "project", "genre"),
+    characters: lengthOf(field(responseBody, "project", "characters")),
+    episodeSeeds: lengthOf(field(responseBody, "project", "episodeSeeds")),
+  }),
+});

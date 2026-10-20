@@ -7,6 +7,7 @@ import { Atlas2WriteConflictError, getProject, newId, saveProject } from "@/lib/
 import { stripManuscriptBodies } from "@/lib/atlas2/project-view";
 import type { ManuscriptRevision, Project, Source } from "@/lib/atlas2/types";
 import { buildSource, sourceOrdinalFromId } from "@/lib/atlas2/text";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,7 +51,7 @@ async function saveAnalysisWithRetry(projectId: string, actorId: string, input: 
   return null;
 }
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> }
 ) {
@@ -116,3 +117,16 @@ export async function POST(
     fallbackReason: extraction.fallbackReason,
   });
 }
+
+export const POST = trackRoute("chapter.analyzed", handlePOST, {
+  responseJson: true,
+  props: ({ responseBody }) => ({
+    provider: field(responseBody, "provider"),
+    fallback: field(responseBody, "fallback"),
+    fallbackReason: field(responseBody, "fallbackReason"),
+    candidates: lengthOf(field(responseBody, "candidates")),
+    chars: field(responseBody, "coverage", "totalCharacters"),
+    revalidations: field(responseBody, "revalidationCount"),
+    reanalysis: Boolean(field(responseBody, "supersededSourceId")),
+  }),
+});

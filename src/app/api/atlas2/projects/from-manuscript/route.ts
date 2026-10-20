@@ -11,11 +11,13 @@ import {
   suggestManuscriptTitles,
 } from "@/lib/atlas2/text";
 import type { ManuscriptChapter, Project } from "@/lib/atlas2/types";
+import { findEpisodeHeadings } from "@/lib/atlas2/episode-headings";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
   const auth = await requireAtlas2Actor(request);
@@ -99,3 +101,18 @@ export async function POST(request: Request) {
   };
   return NextResponse.json({ project: await saveProject(project, auth.actor.userId) }, { status: 201 });
 }
+
+export const POST = trackRoute("project.created", handlePOST, {
+  responseJson: true,
+  ids: ({ responseBody }) => ({ projectId: field(responseBody, "project", "id") }),
+  props: ({ request, responseBody }) => {
+    const content = String(field(responseBody, "project", "manuscripts", "0", "content") ?? "");
+    return {
+      mode: "manuscript",
+      input: (request.headers.get("content-type") || "").includes("multipart/form-data") ? "file" : "paste",
+      chars: content.length,
+      episodeHeadings: findEpisodeHeadings(content).length,
+      genre: field(responseBody, "project", "genre"),
+    };
+  },
+});

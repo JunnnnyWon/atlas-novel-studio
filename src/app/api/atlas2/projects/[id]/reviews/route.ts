@@ -3,6 +3,7 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { listReviewPage } from "@/lib/atlas2/project-pages";
 import { removeReview } from "@/lib/atlas2/review-issues";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json(page);
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -32,3 +33,5 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   await saveProject(project, auth.actor.userId);
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = trackRoute("review.deleted", handleDELETE);

@@ -77,6 +77,10 @@ export function SessionGate() {
           <p className="lede">Google 계정으로 로그인하면 내 작품과 초대받은 작품만 보입니다.</p>
         </div>
         <a className="btn btn-primary btn-lg btn-block session-login" href="/api/auth/oidc/start">Google로 로그인</a>
+        <p className="gate-legal">
+          처음 로그인하면 <a href="/terms" target="_blank" rel="noreferrer">이용약관</a>과{" "}
+          <a href="/privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a> 동의를 받습니다.
+        </p>
       </div>
     </div>
   );

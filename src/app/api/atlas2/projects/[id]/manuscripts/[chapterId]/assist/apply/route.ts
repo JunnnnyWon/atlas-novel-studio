@@ -6,11 +6,12 @@ import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import type { ManuscriptRichContent } from "@/lib/atlas2/types";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> },
 ) {
@@ -69,3 +70,5 @@ export async function POST(
     serverVersion: result.chapter.version,
   });
 }
+
+export const POST = trackRoute("assist.applied", handlePOST);

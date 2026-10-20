@@ -5,11 +5,12 @@ import { approvedCanonCount, createReviewJob, processReviewJob, revalidationExcl
 import { freshApprovedCanon } from "@/lib/atlas2/source-lifecycle";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -48,3 +49,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     revalidationExcludedCount: revalidationExcludedCount(project),
   });
 }
+
+export const POST = trackRoute("review.job_started", handlePOST);

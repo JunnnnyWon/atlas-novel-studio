@@ -3,6 +3,7 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { createManuscriptNote, listManuscriptNotes } from "@/lib/atlas2/collaboration";
 import { findChapter } from "@/lib/atlas2/manuscript";
 import { getProject } from "@/lib/atlas2/store";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   return NextResponse.json({ notes: await listManuscriptNotes(id, chapterId) });
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -62,3 +63,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   });
   return NextResponse.json({ note }, { status: 201 });
 }
+
+export const POST = trackRoute("note.created", handlePOST);
