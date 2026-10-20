@@ -93,8 +93,12 @@ test.describe("ATLAS R1 Playwright 14", () => {
     await openStudio(page, created.project.id, created.project.manuscripts[0]?.id);
     await openDockPanel(page, "ask");
     await page.getByRole("textbox", { name: "질문" }).fill("무슨 내용이야?");
-    await page.getByRole("button", { name: "물어보기" }).click();
-    await expect(page.locator(".answer").first()).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("ask-submit").click();
+    const card = page.getByTestId("answer-card").first();
+    await expect(card.getByTestId("ask-conclusion")).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId("ask-verdict")).toBeVisible();
+    const cite = card.getByTestId("ask-item-cite").first();
+    if (await cite.count()) await cite.click();
   });
 
   test("10. export wizard가 DOCX를 받는다", async ({ page, request }) => {
