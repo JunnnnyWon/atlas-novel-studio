@@ -219,6 +219,12 @@ export type ExtractRun = {
 const EXTRACT_CHUNK_CHARS = 6000;
 const EXTRACT_MAX_CHUNKS = 100;
 const EXTRACT_CONCURRENCY = 4;
+/**
+ * A 6,000-char Korean window yields ~3,500-4,000 completion tokens of candidate
+ * JSON, and Gemini counts reasoning tokens against the same budget. 2,600 cut
+ * the JSON off (finish_reason=length) and silently fell back to local extraction.
+ */
+const EXTRACT_MAX_TOKENS = Number(process.env.ATLAS2_EXTRACT_MAX_TOKENS || 8000);
 const EXTRACT_TIMEOUT_MS = Number(process.env.ATLAS2_EXTRACT_TIMEOUT_MS || 90000);
 
 function compactEvidence(value: string): string {
@@ -323,7 +329,7 @@ export async function runExtract(project: Project, source: Source): Promise<Extr
   const windowResults = await mapConcurrent(windows, EXTRACT_CONCURRENCY, async (win) => {
     const response = await callLlm(
       extractMessages(source.label, win.map((s) => ({ id: s.id, text: s.text }))),
-      { task: "extract", json: true, temperature: 0.2, maxTokens: 2600, timeoutMs: EXTRACT_TIMEOUT_MS, requireKeys: ["candidates"], projectId: project.id }
+      { task: "extract", json: true, temperature: 0.2, maxTokens: EXTRACT_MAX_TOKENS, timeoutMs: EXTRACT_TIMEOUT_MS, requireKeys: ["candidates"], projectId: project.id }
     );
     if (!response.ok) return { rows: null, reason: response.reason, provider: undefined as ChatProvider | undefined, model: undefined as string | undefined };
     const parsed = extractJson<{ candidates?: unknown[] }>(response.content);
@@ -529,7 +535,7 @@ export async function runReview(project: Project, draftLabel: string, draft: str
     task: "review",
     json: true,
     temperature: 0.2,
-    maxTokens: 3200,
+    maxTokens: 6000,
     timeoutMs: 90_000,
     requireKeys: ["issues"],
     projectId: project.id,
