@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getProject, newId, saveProject } from "@/lib/atlas2/store";
-import type { CanonCandidate, CanonKind } from "@/lib/atlas2/types";
+import { Atlas2WriteConflictError, getProject, newId, saveProject } from "@/lib/atlas2/store";
+import type { CanonCandidate, CanonKind, Project } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { listCanonPage } from "@/lib/atlas2/project-pages";
@@ -95,6 +95,31 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "본문(JSON)을 읽지 못했습니다." }, { status: 400 });
   }
 
+  // Decisions are small, independent edits: on a concurrent save, reload and reapply
+  // instead of failing (two tabs or co-writers deciding at once).
+  let current = project;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await applyCanonDecision(current, body, auth.actor.userId, id);
+    } catch (error) {
+      if (!(error instanceof Atlas2WriteConflictError)) throw error;
+      if (attempt >= 3) {
+        return NextResponse.json({ error: "다른 곳에서 설정이 바뀌는 중입니다. 잠시 후 다시 시도해 주세요." }, { status: 409 });
+      }
+      const latest = await getProject(id);
+      if (!latest) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
+      current = latest;
+    }
+  }
+}
+
+type CanonDecisionBody = {
+  candidateId?: string;
+  action?: CanonAction;
+  patch?: Parameters<typeof applyPatch>[1];
+};
+
+async function applyCanonDecision(project: Project, body: CanonDecisionBody, userId: string, id: string) {
   const now = Date.now();
   if (body.action === "create") {
     const statement = (body.patch?.statement || "").trim();
@@ -119,7 +144,7 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     };
     applyPatch(candidate, body.patch);
     project.candidates.push(candidate);
-    const saved = await saveProject(project, auth.actor.userId);
+    const saved = await saveProject(project, userId);
     return NextResponse.json({ project: stripManuscriptBodies(saved), candidate });
   }
 
@@ -138,17 +163,18 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
   }
   candidate.updatedAt = now;
 
-  const savedAfter = await saveProject(project, auth.actor.userId);
+  const savedAfter = await saveProject(project, userId);
   if (body.action === "approve" || body.action === "reject" || body.action === "retire") {
     await recordAuditEvent({
       projectId: id,
-      actorId: auth.actor.userId,
+      actorId: userId,
       action: body.action === "approve" ? "canon.approve" : body.action === "reject" ? "canon.reject" : "canon.retire",
       candidateId: candidate.id,
     });
   }
   return NextResponse.json({ project: stripManuscriptBodies(savedAfter), candidate });
 }
+
 
 export const POST = trackRoute("canon.decided", handlePOST, {
   requestJson: true,

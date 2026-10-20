@@ -276,3 +276,18 @@ describe("real writer manuscripts", () => {
     expect(extracted.text.length).toBeGreaterThan(5000);
   });
 });
+
+describe("splitTargetIndexes", () => {
+  it("skips a heading that only has the work title above it", async () => {
+    const { splitTargetIndexes } = await import("./episode-headings");
+    const body = "본문 문장이 충분히 길게 이어진다. ".repeat(20);
+    const blocks = ["안개 섬의 마지막 항해사", "", "제 1 화", body, "제 2 화", body, "제 3 화", body];
+    expect(splitTargetIndexes(blocks)).toEqual([{ index: 4, label: "2화" }, { index: 6, label: "3화" }]);
+  });
+
+  it("offers a heading that follows real body text", async () => {
+    const { splitTargetIndexes } = await import("./episode-headings");
+    const blocks = ["1화", "본문 ".repeat(120), "2화", "본문"];
+    expect(splitTargetIndexes(blocks)).toEqual([{ index: 2, label: "2화" }]);
+  });
+});

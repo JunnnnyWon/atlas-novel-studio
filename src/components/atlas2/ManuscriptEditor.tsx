@@ -34,7 +34,7 @@ import {
   type SearchHighlight,
 } from "@/lib/atlas2/manuscript-editor-extensions";
 import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
-import { parseEpisodeHeading } from "@/lib/atlas2/episode-headings";
+import { parseEpisodeHeading, splitTargetIndexes } from "@/lib/atlas2/episode-headings";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice } from "./studio-shared";
@@ -1215,18 +1215,15 @@ export function ManuscriptEditor({
   // Top-level blocks that look like episode headings ("2화", "제3화 만남", "[4화]").
   // A chapter holding two or more is probably several episodes in one file.
   const episodeHeadingBlocks = useMemo(() => {
-    const found: { index: number; label: string }[] = [];
-    if (!editor || editor.isDestroyed) return found;
-    editor.state.doc.forEach((node, _offset, index) => {
-      const label = parseEpisodeHeading(node.textContent);
-      if (label) found.push({ index, label });
-    });
-    return found;
+    if (!editor || editor.isDestroyed) return { headings: 0, targets: [] as Array<{ index: number; label: string }> };
+    const blocks: string[] = [];
+    editor.state.doc.forEach((node) => { blocks.push(node.textContent); });
+    return { headings: blocks.filter((block) => parseEpisodeHeading(block)).length, targets: splitTargetIndexes(blocks) };
     // `content` changes on every edit and drives the recount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, content]);
-  const nextSplitHeading = episodeHeadingBlocks.find((heading) => heading.index >= 1) || null;
-  const showSplitNotice = !readOnly && Boolean(active) && episodeHeadingBlocks.length >= 2
+  const nextSplitHeading = episodeHeadingBlocks.targets[0] || null;
+  const showSplitNotice = !readOnly && Boolean(active) && episodeHeadingBlocks.headings >= 2
     && Boolean(nextSplitHeading) && splitNoticeDismissed !== activeId;
 
   const splitAtBlock = async (blockIndex: number) => {
@@ -1437,7 +1434,7 @@ export function ManuscriptEditor({
               {showSplitNotice && nextSplitHeading && (
                 <div className="inline-warning split-notice" role="status" data-testid="split-notice">
                   <span>
-                    이 회차 안에 회차 제목 줄이 {episodeHeadingBlocks.length}개 있습니다. Atlas는 파일 하나를 회차 하나로 저장하니,
+                    이 회차 안에 회차 제목 줄이 {episodeHeadingBlocks.headings}개 있습니다. Atlas는 파일 하나를 회차 하나로 저장하니,
                     여러 화가 들어 있다면 나눠 주세요.
                   </span>
                   <div className="btn-row">

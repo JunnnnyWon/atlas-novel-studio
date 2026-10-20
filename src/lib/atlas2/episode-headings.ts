@@ -59,6 +59,25 @@ export function findEpisodeHeadings(text: string): EpisodeHeading[] {
   return headings;
 }
 
+/** Body text shorter than this before a heading means the heading opens the file (title page). */
+export const LEADING_PREAMBLE_CHARS = 200;
+
+/**
+ * Top-level block indexes worth offering as "split here" targets: every
+ * episode heading except one that only has a short preamble (work title,
+ * author line) above it, since splitting there would leave a near-empty chapter.
+ */
+export function splitTargetIndexes(blocks: string[]): Array<{ index: number; label: string }> {
+  const targets: Array<{ index: number; label: string }> = [];
+  let before = 0;
+  blocks.forEach((block, index) => {
+    const label = parseEpisodeHeading(block);
+    if (label && index >= 1 && before >= LEADING_PREAMBLE_CHARS) targets.push({ index, label });
+    before += block.replace(/\s+/g, "").length;
+  });
+  return targets;
+}
+
 /** An episode heading among the first few non-empty lines, plus the lines above it. */
 export function leadingEpisodeHeading(text: string): { label: string; preamble: string } | null {
   const lines = text.replace(/\r\n/g, "\n").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 5);
