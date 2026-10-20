@@ -6,11 +6,12 @@ import { defaultAskScope, scopedProjectForAsk } from "@/lib/atlas2/ask-scope";
 import type { ContextAnswer } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { visibleChapters } from "@/lib/atlas2/source-lifecycle";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -83,3 +84,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   await saveProject(project, auth.actor.userId);
   return NextResponse.json({ answer });
 }
+
+export const POST = trackRoute("ask.asked", handlePOST, {
+  requestJson: true,
+  responseJson: true,
+  name: ({ requestBody }) => (field(requestBody, "pinAnswerId") ? "ask.pinned" : "ask.asked"),
+  props: ({ requestBody, responseBody }) => ({
+    scope: typeof field(requestBody, "scope") === "string" ? field(requestBody, "scope") : field(requestBody, "scope", "kind"),
+    followUp: Boolean(field(requestBody, "parentAnswerId")),
+    questionChars: lengthOf(field(requestBody, "question")),
+    provider: field(responseBody, "answer", "provider"),
+    fallback: field(responseBody, "answer", "fallback"),
+    citations: lengthOf(field(responseBody, "answer", "citations")),
+    pinned: field(requestBody, "pinned"),
+  }),
+});

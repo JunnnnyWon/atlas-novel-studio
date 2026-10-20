@@ -1,6 +1,7 @@
 import { estimateModelCostUsd } from "./atlas-model-router";
 import { recordOpsEvent } from "./atlas-ops-events";
 import { appendAtlasUsageEvent } from "./atlas-usage-ledger";
+import { touchDailyActivity } from "./atlas-analytics";
 
 export const ATLAS2_USAGE_TENANT = "atlas2";
 
@@ -41,6 +42,7 @@ export async function recordStudioLlmUsage(input: {
   } catch (error) {
     console.error("[atlas-studio-usage] ledger write failed", error instanceof Error ? error.message : error);
   }
+  if (input.actorId && !localFallback) await touchDailyActivity(input.actorId, { aiRuns: 1 });
   await recordOpsEvent({
     type: "llm.run",
     actorUserId: input.actorId,

@@ -3,11 +3,12 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { recordAuditEvent } from "@/lib/atlas2/collaboration";
 import { isReviewIssueResolution, patchReviewIssue } from "@/lib/atlas2/review-issues";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -38,3 +39,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
   return NextResponse.json({ ok: true, issue });
 }
+
+export const PATCH = trackRoute("review.issue_updated", handlePATCH, {
+  requestJson: true,
+  props: ({ requestBody }) => ({ resolution: field(requestBody, "resolution") }),
+});

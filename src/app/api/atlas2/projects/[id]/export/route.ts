@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { getProject } from "@/lib/atlas2/store";
 import { DOCX_CONTENT_TYPE, buildContract, renderDocx, renderMarkdown } from "@/lib/atlas2/export";
 import { requireAtlas2Project } from "@/lib/atlas2/access";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const auth = await requireAtlas2Project(request, id, "read");
   if (!auth.ok) return auth.response;
@@ -45,3 +46,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     },
   });
 }
+
+export const GET = trackRoute("export.created", handleGET, {
+  props: ({ url }) => ({ format: url.searchParams.get("format") || "md", route: "quick" }),
+});

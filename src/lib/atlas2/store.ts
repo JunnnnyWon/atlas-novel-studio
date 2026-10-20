@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AtlasProjectRole } from "@/lib/atlas-auth";
 import { recordOpsEvent } from "@/lib/atlas-ops-events";
+import { recordProductEvent } from "@/lib/atlas-analytics";
 import { isArchiveRestorable } from "./archive";
 import { normalizeChapterWorkflow } from "./chapter-workflow";
 import { buildProjectSummary } from "./project-summary";
@@ -128,6 +129,7 @@ export async function ensureAtlas2User(externalUserId: string, profile?: {
   const row = result.rows[0];
   if (row?.inserted) {
     void recordOpsEvent({ type: "auth.signup", actorUserId: externalUserId });
+    void recordProductEvent({ name: "auth.signup", source: "server", userId: externalUserId, props: { provider } });
   }
   return row?.id ?? externalUserId;
 }

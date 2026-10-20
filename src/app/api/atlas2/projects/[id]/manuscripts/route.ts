@@ -3,11 +3,12 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import type { ManuscriptChapter } from "@/lib/atlas2/types";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -34,3 +35,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   project.manuscripts.push(chapter);
   return NextResponse.json({ project: toProjectMetadata(await saveProject(project, auth.actor.userId)), chapter }, { status: 201 });
 }
+
+export const POST = trackRoute("chapter.created", handlePOST, {
+  responseJson: true,
+  ids: ({ responseBody }) => ({ chapterId: field(responseBody, "chapter", "id") }),
+  props: ({ responseBody }) => ({ chapterCount: lengthOf(field(responseBody, "project", "manuscripts")) }),
+});

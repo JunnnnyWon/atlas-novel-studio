@@ -32,6 +32,7 @@ import { Icon } from "./Icon";
 import { Menu, type MenuEntry } from "./Menu";
 import { useConfirm } from "./Confirm";
 import { useAtlasSession } from "./useAtlasSession";
+import { openFeedback, openPrivacySettings } from "./AnalyticsRoot";
 
 const SIDEBAR_KEY = "atlas-studio-sidebar";
 const DESKTOP_QUERY = "(min-width: 860px)";
@@ -413,6 +414,8 @@ export function Studio() {
     { separator: true },
     { label: "내 작품으로", icon: "chevron-left", onSelect: goProjects },
     { label: FE15.productIntro, onSelect: () => router.push("/intro" as Route) },
+    { label: "의견 보내기", testId: "menu-feedback", onSelect: () => openFeedback() },
+    { label: "개인정보·수집 설정", onSelect: () => openPrivacySettings() },
     ...(session.authMode === "beta-token" ? [{ label: "접근 종료", onSelect: () => { session.lock(); goProjects(); } }] : []),
     ...(session.sessionUser ? [{ label: "로그아웃", onSelect: () => void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/projects")) }] : []),
   ];

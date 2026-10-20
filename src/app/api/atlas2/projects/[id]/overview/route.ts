@@ -3,6 +3,7 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import type { CharacterSeed, EpisodeSeed } from "@/lib/atlas2/types";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ function episodes(value: unknown): EpisodeSeed[] {
     .slice(0, 30);
 }
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -70,3 +71,5 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const saved = await saveProject(project, auth.actor.userId);
   return NextResponse.json({ project: toProjectMetadata(saved) });
 }
+
+export const PATCH = trackRoute("overview.edited", handlePATCH);

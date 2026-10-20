@@ -3,6 +3,7 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { runManuscriptOverview } from "@/lib/atlas2/ai";
 import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
 import type { OverviewSuggestion, Project } from "@/lib/atlas2/types";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ async function saveOverviewWithRetry(
   return null;
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -64,3 +65,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!saved) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
   return NextResponse.json({ project: saved, suggestion });
 }
+
+export const POST = trackRoute("overview.suggested", handlePOST, {
+  responseJson: true,
+  props: ({ responseBody }) => ({ error: field(responseBody, "error"), retryable: field(responseBody, "retryable") }),
+});

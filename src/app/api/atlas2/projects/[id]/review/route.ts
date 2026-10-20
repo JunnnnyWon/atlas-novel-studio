@@ -3,11 +3,12 @@ import { getProject, newId, saveProject } from "@/lib/atlas2/store";
 import { runReview } from "@/lib/atlas2/ai";
 import type { DraftReview } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -41,3 +42,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   await saveProject(project, auth.actor.userId);
   return NextResponse.json({ review });
 }
+
+export const POST = trackRoute("review.run", handlePOST, {
+  requestJson: true,
+  responseJson: true,
+  props: ({ requestBody, responseBody }) => {
+    const issues = field<Array<{ severity?: string }>>(responseBody, "review", "issues") ?? [];
+    return {
+      provider: field(responseBody, "review", "provider"),
+      fallback: field(responseBody, "review", "fallback"),
+      issues: issues.length,
+      critical: issues.filter((issue) => issue.severity === "critical").length,
+      warnings: issues.filter((issue) => issue.severity === "warning").length,
+      chars: lengthOf(field(requestBody, "draft")),
+    };
+  },
+});

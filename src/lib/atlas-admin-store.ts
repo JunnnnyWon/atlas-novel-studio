@@ -19,6 +19,7 @@ import type { Project, Source, SourceSpan, CanonCandidate, ManuscriptChapter } f
 import { evaluateAtlasReadiness } from "./atlas-readiness";
 import { resolveAtlasUsageLedger } from "./atlas-usage-ledger";
 import { maskEmail } from "./atlas-admin-privacy";
+import { LLM_TRACE_BASE_RETENTION_DAYS, LLM_TRACE_CONSENTED_RETENTION_DAYS } from "./atlas-policy";
 
 export type AdminTone = "ok" | "warn" | "danger" | "idle";
 
@@ -51,7 +52,7 @@ function hasPostgres() {
   return Boolean(process.env.DATABASE_URL?.trim());
 }
 
-async function adminQuery(text: string, values: unknown[] = []) {
+export async function adminQuery(text: string, values: unknown[] = []) {
   if (queryOverride) return queryOverride(text, values);
   if (!hasPostgres()) return { rows: [] as Array<Record<string, unknown>> };
   if (!cachedPool) {
@@ -387,9 +388,15 @@ export async function readAdminOverview(revealEmails = false) {
     })),
     recentActivity: recent.events,
     policy: {
+      // Ops events, usage and product analytics carry no text. Prompt traces do.
       redacted: true,
-      manuscriptTextStored: false,
-      promptTextStored: false,
+      manuscriptTextStored: true,
+      promptTextStored: true,
+      textStoredIn: ["atlas_manuscript_chapters", "atlas_llm_traces"],
+      llmTraceRetentionDays: {
+        default: LLM_TRACE_BASE_RETENTION_DAYS,
+        withAiContentConsent: LLM_TRACE_CONSENTED_RETENTION_DAYS,
+      },
       secretValuesStored: false,
       costsAreEstimates: true,
     },
@@ -993,6 +1000,7 @@ export async function readAdminLlmTraces(input: {
       manuscriptTextStored: true,
       promptTextStored: true,
       secretValuesStored: false,
+      retentionDays: { default: LLM_TRACE_BASE_RETENTION_DAYS, withAiContentConsent: LLM_TRACE_CONSENTED_RETENTION_DAYS },
       historicalBeforeDeploy: traces.length === 0,
     },
   };

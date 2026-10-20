@@ -5,6 +5,7 @@ import { buildSource, extractFailureMessage, extractFile, MAX_MANUSCRIPT_CHARS, 
 import { attachSourceLifecycle } from "@/lib/atlas2/source-lifecycle";
 import type { Source, SourceKind } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 // Accepts either JSON { label, text } for pasted material, or multipart form
 // with a `file` field for .txt/.md/.docx/.pdf/.hwpx upload. Adds the source, extracts
 // canon candidates (LLM with deterministic fallback), and returns both.
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -86,3 +87,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     fallbackReason: extraction.fallbackReason,
   });
 }
+
+export const POST = trackRoute("source.ingested", handlePOST);

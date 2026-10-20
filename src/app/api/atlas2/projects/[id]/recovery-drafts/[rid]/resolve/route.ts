@@ -4,11 +4,12 @@ import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { getRecoveryDraft, resolveRecoveryDraft } from "@/lib/atlas2/recovery-drafts";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import type { ManuscriptRichContent } from "@/lib/atlas2/types";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; rid: string }> },
 ) {
@@ -68,3 +69,8 @@ export async function POST(
     serverVersion: result.chapter.version,
   });
 }
+
+export const POST = trackRoute("recovery.resolved", handlePOST, {
+  requestJson: true,
+  props: ({ requestBody }) => ({ resolution: field(requestBody, "resolution") }),
+});

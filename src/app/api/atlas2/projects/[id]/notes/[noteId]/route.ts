@@ -10,13 +10,14 @@ import { replaceExactRange } from "@/lib/atlas2/assist-apply";
 import { findChapter, updateChapter } from "@/lib/atlas2/manuscript";
 import { getProject, saveProject } from "@/lib/atlas2/store";
 import type { ManuscriptRichContent } from "@/lib/atlas2/types";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const STALE = "선택한 문장이 바뀌어 제안을 적용할 수 없습니다.";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; noteId: string }> },
 ) {
@@ -68,7 +69,7 @@ export async function POST(
   });
 }
 
-export async function PATCH(
+async function handlePATCH(
   request: Request,
   { params }: { params: Promise<{ id: string; noteId: string }> },
 ) {
@@ -90,3 +91,7 @@ export async function PATCH(
   if (!note) return NextResponse.json({ error: "댓글을 찾을 수 없습니다." }, { status: 404 });
   return NextResponse.json({ note });
 }
+
+export const POST = trackRoute("note.acted", handlePOST);
+
+export const PATCH = trackRoute("note.updated", handlePATCH);

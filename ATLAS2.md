@@ -54,3 +54,13 @@ npm run atlas2:import-worker:run
 - `src/components/atlas2/{LandingV2.tsx, Studio.tsx, Workspace.tsx, client.ts}`
 
 > 홈은 `LandingV2`만 씁니다. 예전 `Landing.tsx`는 제거했습니다. `src/components/AtlasWorkspace.tsx`와 `src/app/api/*`(atlas2 외)는 레거시 atlas-1 표면이며 atlas2 작업실은 쓰지 않습니다.
+
+## 데이터 수집 (제품 지표·IR)
+
+- 저장소: `atlas_product_events`(서버·클라이언트 행동 이벤트), `atlas_user_daily_activity`(사용자×일: 활동·AI·작성량·활동 시간), `atlas_writing_daily`(사용자×작품×일 글자 증감), `atlas_user_consents`(동의 이력, 현재값은 `atlas_user_consent_current`), `atlas_user_profiles`(온보딩 설문), `atlas_user_attribution`(첫·마지막 유입), `atlas_feedback`(의견·NPS). 마이그레이션 `0021`.
+- 서버 이벤트: `src/lib/atlas-route-tracking.ts`의 `trackRoute`가 atlas2 라우트마다 `<기능>` / `<기능>.failed` 이벤트를 남깁니다. 응답에서 숫자·종류만 뽑고 원고 텍스트는 넣지 않습니다.
+- 클라이언트 이벤트: `src/lib/atlas-client-analytics.ts` → `POST /api/events`(동일 출처, 64KB, 접두어 허용 목록, 브라우저당 분당 120회). 쿠키 `atlas_aid`(400일)·`atlas_sid`(30분). 자동화 브라우저(webdriver)는 `?analytics=1`이 없으면 수집하지 않습니다.
+- 동의: 세션 로그인 후 필수(이용약관·개인정보) 동의 전에는 작업실을 쓸 수 없습니다. 정책 문구를 바꾸면 `src/lib/atlas-policy.ts`의 `ATLAS_POLICY_VERSION`을 올리세요. 모두에게 다시 묻습니다.
+- AI 요청 기록(`atlas_llm_traces`, 원고 포함): 기본 30일, `ai_content` 동의자는 365일 보관 후 자동 삭제. 작품·계정 삭제 시 트리거로 함께 삭제.
+- 지표: `/admin` → 성장 지표. CSV는 `/api/admin/growth/export?dataset=users|daily|cohorts|events|writing|feedback&days=90`. QA·베타 운영자·`ATLAS_PLATFORM_ADMINS`·`ATLAS2_INTERNAL_ACTORS` 계정은 기본 제외(`internal=1`로 포함).
+- `/privacy`의 책임자·연락처는 `ATLAS_PRIVACY_OFFICER`, `ATLAS_PRIVACY_CONTACT_EMAIL`로 채웁니다.

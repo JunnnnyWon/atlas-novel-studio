@@ -4,11 +4,12 @@ import { createImportBatch, validateImportItems, type ImportDestination, type Im
 import { inferGenre } from "@/lib/atlas2/engine";
 import { archiveProject, newId, saveProject } from "@/lib/atlas2/store";
 import type { Project } from "@/lib/atlas2/types";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
   const auth = await requireAtlas2Actor(request);
@@ -40,3 +41,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (error as Error).message || "대량 가져오기를 시작하지 못했습니다." }, { status: 400 });
   }
 }
+
+export const POST = trackRoute("project.created", handlePOST, {
+  responseJson: true,
+  ids: ({ responseBody }) => ({ projectId: field(responseBody, "project", "id") }),
+  props: ({ responseBody }) => ({
+    mode: "batch",
+    files: field(responseBody, "batch", "totalFiles"),
+    bytes: field(responseBody, "batch", "totalBytes"),
+    destination: field(responseBody, "batch", "destination"),
+  }),
+});

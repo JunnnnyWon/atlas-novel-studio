@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { restoreChapter } from "@/lib/atlas2/source-lifecycle";
 import { getProject, saveProject } from "@/lib/atlas2/store";
+import { trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> },
 ) {
@@ -22,3 +23,5 @@ export async function POST(
   }
   return NextResponse.json({ project: await saveProject(project, auth.actor.userId) });
 }
+
+export const POST = trackRoute("chapter.restored", handlePOST);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
 import { inviteProjectMember, listProjectMembers, hasAtlas2Postgres } from "@/lib/atlas2/store";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: RouteParams) {
   });
 }
 
-export async function POST(request: Request, { params }: RouteParams) {
+async function handlePOST(request: Request, { params }: RouteParams) {
   const { id } = await params;
   const originResponse = guardAtlas2MutationOrigin(request);
   if (originResponse) return originResponse;
@@ -34,3 +35,8 @@ export async function POST(request: Request, { params }: RouteParams) {
   }
   return NextResponse.json({ invitation: await inviteProjectMember(id, auth.actor.userId, email, body.role) }, { status: 201 });
 }
+
+export const POST = trackRoute("member.invited", handlePOST, {
+  requestJson: true,
+  props: ({ requestBody }) => ({ role: field(requestBody, "role") }),
+});

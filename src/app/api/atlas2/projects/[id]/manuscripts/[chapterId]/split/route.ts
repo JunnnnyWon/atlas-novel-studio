@@ -3,6 +3,7 @@ import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/ac
 import { splitChapterAt, type SplitChapterFailure } from "@/lib/atlas2/manuscript";
 import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
+import { field, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ const FAILURE: Record<SplitChapterFailure, { status: number; error: string }> = 
 };
 
 /** Split a chapter in two at the writer's cursor (a top-level paragraph boundary). */
-export async function POST(
+async function handlePOST(
   request: Request,
   { params }: { params: Promise<{ id: string; chapterId: string }> },
 ) {
@@ -61,3 +62,13 @@ export async function POST(
     throw error;
   }
 }
+
+export const POST = trackRoute("chapter.split", handlePOST, {
+  requestJson: true,
+  responseJson: true,
+  props: ({ requestBody, responseBody }) => ({
+    blockIndex: field(requestBody, "blockIndex"),
+    headingTitle: /화|회|EP\.|프롤로그|에필로그|외전/.test(String(field(responseBody, "created", "title") ?? "")),
+    newOrder: field(responseBody, "created", "order"),
+  }),
+});
