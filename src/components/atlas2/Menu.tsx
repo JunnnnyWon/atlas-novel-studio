@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 
 export type MenuEntry =
@@ -114,7 +115,7 @@ export function Menu({
     if (!open) return;
     window.requestAnimationFrame(() => focusMenuItem(popoverRef.current, 0));
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
+      if (event.target instanceof Node && (rootRef.current?.contains(event.target) || popoverRef.current?.contains(event.target))) return;
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -168,7 +169,7 @@ export function Menu({
       >
         {children}
       </button>
-      {open && (
+      {open && typeof document !== "undefined" && createPortal(
         <div
           ref={popoverRef}
           id={menuId}
@@ -203,7 +204,10 @@ export function Menu({
               </button>
             );
           })}
-        </div>
+        </div>,
+        // Portaled: a transformed ancestor (virtualized lists) would otherwise
+        // become the containing block of this position:fixed popover.
+        document.body,
       )}
     </div>
   );

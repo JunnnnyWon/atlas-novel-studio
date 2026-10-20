@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
-import { splitChapterAt, type SplitChapterFailure } from "@/lib/atlas2/manuscript";
+import { splitChapterAtMany, type SplitChapterFailure } from "@/lib/atlas2/manuscript";
 import { toProjectMetadata } from "@/lib/atlas2/project-view";
 import { Atlas2WriteConflictError, getProject, saveProject } from "@/lib/atlas2/store";
-import { field, trackRoute } from "@/lib/atlas-route-tracking";
+import { field, lengthOf, trackRoute } from "@/lib/atlas-route-tracking";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,23 +26,25 @@ async function handlePOST(
   const auth = await requireAtlas2Project(request, id, "write");
   if (!auth.ok) return auth.response;
 
-  let body: { baseVersion?: unknown; blockIndex?: unknown; title?: unknown };
+  // { baseVersion, blockIndex } splits once; { baseVersion, blockIndexes: [...] } splits at every position at once.
+  let body: { baseVersion?: unknown; blockIndex?: unknown; blockIndexes?: unknown; title?: unknown };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "본문(JSON)을 읽지 못했습니다." }, { status: 400 });
   }
-  if (typeof body.baseVersion !== "number" || typeof body.blockIndex !== "number") {
+  const blockIndexes = Array.isArray(body.blockIndexes) ? body.blockIndexes : [body.blockIndex];
+  if (typeof body.baseVersion !== "number" || blockIndexes.length === 0 || !blockIndexes.every((value) => typeof value === "number")) {
     return NextResponse.json({ error: "나눌 위치를 다시 골라 주세요." }, { status: 400 });
   }
 
   const project = await getProject(id);
   if (!project) return NextResponse.json({ error: "작품을 찾을 수 없습니다." }, { status: 404 });
-  const result = splitChapterAt(project, {
+  const result = splitChapterAtMany(project, {
     chapterId,
     baseVersion: body.baseVersion,
-    blockIndex: body.blockIndex,
-    title: typeof body.title === "string" ? body.title : undefined,
+    blockIndexes: blockIndexes as number[],
+    titles: typeof body.title === "string" ? [body.title] : undefined,
   });
   if (!result.ok) {
     const failure = FAILURE[result.reason];
@@ -53,7 +55,8 @@ async function handlePOST(
     return NextResponse.json({
       project: toProjectMetadata(saved),
       chapter: { id: result.chapter.id, version: result.chapter.version, updatedAt: result.chapter.updatedAt },
-      created: { id: result.created.id, title: result.created.title, order: result.created.order },
+      created: { id: result.created[0].id, title: result.created[0].title, order: result.created[0].order },
+      createdAll: result.created.map((item) => ({ id: item.id, title: item.title, order: item.order })),
     });
   } catch (error) {
     if (error instanceof Atlas2WriteConflictError) {
@@ -68,6 +71,8 @@ export const POST = trackRoute("chapter.split", handlePOST, {
   responseJson: true,
   props: ({ requestBody, responseBody }) => ({
     blockIndex: field(requestBody, "blockIndex"),
+    parts: lengthOf(field(responseBody, "createdAll")),
+    batch: Array.isArray(field(requestBody, "blockIndexes")),
     headingTitle: /화|회|EP\.|프롤로그|에필로그|외전/.test(String(field(responseBody, "created", "title") ?? "")),
     newOrder: field(responseBody, "created", "order"),
   }),

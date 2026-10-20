@@ -240,11 +240,19 @@ export async function completeImportBatch(projectId: string, batchId: string, ex
 export async function queueBatchAnalysis(projectId: string, batchId: string, externalUserId: string) {
   const userId = await internalUserId(externalUserId);
   await withAtlas2User(userId, async (client) => {
+    // Files still being imported are queued too: the worker imports first and then
+    // analyzes ("저장 후 설정 찾기" is pressed right after upload, before import).
     const result = await client.query(
       `UPDATE atlas2_import_items SET analysis_status = 'queued', analysis_error = NULL, updated_at = NOW()
-       WHERE batch_id = $1 AND project_id = $2 AND import_status = 'completed'
+       WHERE batch_id = $1 AND project_id = $2 AND import_status IN ('pending', 'queued', 'processing', 'completed')
          AND analysis_status IN ('not_requested', 'failed')`, [batchId, projectId]);
-    if (!result.rowCount) throw new Error("분석을 시작할 수 있는 문서가 없습니다.");
+    if (!result.rowCount) {
+      const skipped = await client.query(
+        `SELECT COUNT(*)::integer AS count FROM atlas2_import_items WHERE batch_id = $1 AND import_status = 'skipped'`, [batchId]);
+      throw new Error(Number(skipped.rows[0]?.count) > 0
+        ? "이미 저장된 파일이라 건너뛰었습니다. 기존 회차에서 설정 찾기를 실행해 주세요."
+        : "분석을 시작할 수 있는 문서가 없습니다.");
+    }
     await client.query(`UPDATE atlas2_import_batches SET status = 'processing', updated_at = NOW() WHERE id = $1`, [batchId]);
   });
   return getImportBatch(projectId, batchId, externalUserId);
@@ -373,11 +381,21 @@ async function claimWork(workerId: string) {
 
 async function importClaimedItem(item: Record<string, unknown>) {
   const database = await atlas2Database();
+  // A file counts as a duplicate only while what it created still exists; after the
+  // writer deletes those chapters (or sources) the same file can be imported again.
   const duplicate = await database.query(
-    `SELECT id, target_id FROM atlas2_import_items WHERE project_id = $1 AND sha256 = $2 AND id <> $3
-     AND import_status = 'completed' LIMIT 1`, [item.project_id, item.sha256, item.id]);
+    `SELECT i.id, i.target_id FROM atlas2_import_items i JOIN atlas2_import_batches b ON b.id = i.batch_id
+     WHERE i.project_id = $1 AND i.sha256 = $2 AND i.id <> $3 AND i.import_status = 'completed'
+       AND ((b.destination = 'manuscript' AND EXISTS (
+              SELECT 1 FROM atlas_manuscript_chapters c
+              WHERE c.project_id = i.project_id AND c.deleted_at IS NULL AND c.id = ANY(string_to_array(i.target_id, ','))))
+         OR (b.destination = 'sources' AND EXISTS (
+              SELECT 1 FROM atlas2_sources s
+              WHERE s.project_id = i.project_id AND s.state = 'active' AND s.id = ANY(string_to_array(i.target_id, ',')))))
+     LIMIT 1`, [item.project_id, item.sha256, item.id]);
   if (duplicate.rows[0] && !item.force_duplicate) {
     await database.query(`UPDATE atlas2_import_items SET import_status = 'skipped', upload_status = 'skipped',
+      analysis_status = CASE WHEN analysis_status = 'queued' THEN 'not_requested' ELSE analysis_status END,
       target_id = $2, error = '동일한 파일이 이미 저장되어 건너뛰었습니다.', lease_until = NULL, leased_by = NULL, updated_at = NOW() WHERE id = $1`,
     [item.id, duplicate.rows[0].target_id]);
     return;
@@ -568,7 +586,8 @@ export async function processOneImportWork(workerId = `worker-${process.pid}`) {
     else await analyzeClaimedItem(item);
   } catch (error) {
     const message = error instanceof Error ? error.message.slice(0, 500) : "처리에 실패했습니다.";
-    if (item.workKind === "import") await database.query(`UPDATE atlas2_import_items SET import_status = CASE WHEN retry_count + 1 < 3 THEN 'queued' ELSE 'failed' END, retry_count = retry_count + 1,
+    if (item.workKind === "import") await database.query(`UPDATE atlas2_import_items SET import_status = CASE WHEN retry_count + 1 < 3 THEN 'queued' ELSE 'failed' END,
+      analysis_status = CASE WHEN retry_count + 1 >= 3 AND analysis_status = 'queued' THEN 'not_requested' ELSE analysis_status END, retry_count = retry_count + 1,
       error = $2, lease_until = NULL, leased_by = NULL, updated_at = NOW() WHERE id = $1`, [item.id, message]);
     else await database.query(`UPDATE atlas2_import_items SET analysis_status = CASE WHEN analysis_retry_count + 1 < 3 THEN 'queued' ELSE 'failed' END, analysis_retry_count = analysis_retry_count + 1,
       analysis_error = $2, lease_until = NULL, leased_by = NULL, updated_at = NOW() WHERE id = $1`, [item.id, message]);

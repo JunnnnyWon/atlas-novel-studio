@@ -100,3 +100,19 @@ describe("POST /api/atlas2/projects/:id/manuscripts/:chapterId/split", () => {
     expect(mocks.saveProject).not.toHaveBeenCalled();
   });
 });
+
+describe("POST split with blockIndexes", () => {
+  it("splits at several positions at once", async () => {
+    mocks.project!.manuscripts[0].content = "1화\n도현이 검을 들었다.\n2화\n유진이 불렀다.\n3화\n검은 안개이다.";
+    const response = await call({ baseVersion: 3, blockIndexes: [2, 4] });
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.createdAll.map((item: { title: string }) => item.title)).toEqual(["2화", "3화"]);
+    const saved = mocks.saveProject.mock.calls[0][0] as Project;
+    expect(saved.manuscripts.map((chapter) => chapter.content)).toEqual(["1화\n도현이 검을 들었다.", "유진이 불렀다.", "검은 안개이다."]);
+  });
+
+  it("rejects non-numeric positions", async () => {
+    expect((await call({ baseVersion: 3, blockIndexes: [2, "4"] })).status).toBe(400);
+  });
+});
