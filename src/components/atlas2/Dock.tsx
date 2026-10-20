@@ -1279,23 +1279,25 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
           <h3>등장인물 <span className="count">{characters.length}</span></h3>
           <Icon name="chevron-down" />
         </summary>
-        {characters.length === 0 && <p className="dock-note">아직 정리한 인물이 없습니다.</p>}
-        {characters.map((character, index) => (
-          <div className="overview-item" key={`character-${index}`}>
-            <div className="overview-item-row">
-              <input className="field" aria-label={`인물 ${index + 1} 이름`} placeholder="이름" value={character.name} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} disabled={readOnly} />
-              <input className="field" aria-label={`인물 ${index + 1} 역할`} placeholder="역할 (예: 주인공)" value={character.role} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))} disabled={readOnly} />
-              {!readOnly && (
-                <button type="button" className="icon-command danger" aria-label={`인물 ${index + 1} 삭제`} title="인물 삭제" onClick={() => setCharacters((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
-                  <Icon name="close" />
-                </button>
-              )}
+        <div className="form-section-body">
+          {characters.length === 0 && <p className="dock-note">아직 정리한 인물이 없습니다.</p>}
+          {characters.map((character, index) => (
+            <div className="overview-item" key={`character-${index}`}>
+              <div className="overview-item-row">
+                <input className="field" aria-label={`인물 ${index + 1} 이름`} placeholder="이름" value={character.name} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} disabled={readOnly} />
+                <input className="field" aria-label={`인물 ${index + 1} 역할`} placeholder="역할 (예: 주인공)" value={character.role} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))} disabled={readOnly} />
+                {!readOnly && (
+                  <button type="button" className="icon-command danger" aria-label={`인물 ${index + 1} 삭제`} title="인물 삭제" onClick={() => setCharacters((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
+                    <Icon name="close" />
+                  </button>
+                )}
+              </div>
+              <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 설명`} placeholder="성격·목표·비밀" value={character.note} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} disabled={readOnly} />
+              <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 대표 대사`} value={(character.voiceSamples || []).join("\n")} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, voiceSamples: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) } : item))} placeholder="대표 대사 (줄마다 하나, 말투 다듬기에 씁니다)" disabled={readOnly} />
             </div>
-            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 설명`} placeholder="성격·목표·비밀" value={character.note} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} disabled={readOnly} />
-            <textarea className="field compact-textarea" aria-label={`인물 ${index + 1} 대표 대사`} value={(character.voiceSamples || []).join("\n")} onChange={(event) => setCharacters((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, voiceSamples: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) } : item))} placeholder="대표 대사 (줄마다 하나, 말투 다듬기에 씁니다)" disabled={readOnly} />
-          </div>
-        ))}
-        {!readOnly && <button type="button" className="btn btn-sm" onClick={() => setCharacters((items) => items.concat({ name: "", role: "", note: "" }))}><Icon name="plus" />인물 추가</button>}
+          ))}
+          {!readOnly && <button type="button" className="btn btn-sm overview-add" onClick={() => setCharacters((items) => items.concat({ name: "", role: "", note: "" }))}><Icon name="plus" />인물 추가</button>}
+        </div>
       </details>
 
       <details className="form-section" open={episodeSeeds.length <= 4}>
@@ -1303,22 +1305,24 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
           <h3>회차별 요약 <span className="count">{episodeSeeds.length}</span></h3>
           <Icon name="chevron-down" />
         </summary>
-        {episodeSeeds.length === 0 && <p className="dock-note">아직 회차 요약이 없습니다.</p>}
-        {episodeSeeds.map((episode, index) => (
-          <div className="overview-item" key={`episode-${index}`}>
-            <div className="overview-item-row">
-              <input className="field field-no" aria-label={`${index + 1}화 번호`} inputMode="numeric" value={episode.no} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, no: Number(event.target.value) || item.no } : item))} disabled={readOnly} />
-              <input className="field" aria-label={`${index + 1}화 제목`} placeholder="회차 제목" value={episode.title} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} disabled={readOnly} />
-              {!readOnly && (
-                <button type="button" className="icon-command danger" aria-label={`${index + 1}화 요약 삭제`} title="요약 삭제" onClick={() => setEpisodeSeeds((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
-                  <Icon name="close" />
-                </button>
-              )}
+        <div className="form-section-body">
+          {episodeSeeds.length === 0 && <p className="dock-note">아직 회차 요약이 없습니다.</p>}
+          {episodeSeeds.map((episode, index) => (
+            <div className="overview-item" key={`episode-${index}`}>
+              <div className="overview-item-row">
+                <input className="field field-no" aria-label={`${index + 1}화 번호`} inputMode="numeric" value={episode.no} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, no: Number(event.target.value) || item.no } : item))} disabled={readOnly} />
+                <input className="field" aria-label={`${index + 1}화 제목`} placeholder="회차 제목" value={episode.title} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} disabled={readOnly} />
+                {!readOnly && (
+                  <button type="button" className="icon-command danger" aria-label={`${index + 1}화 요약 삭제`} title="요약 삭제" onClick={() => setEpisodeSeeds((items) => items.filter((_, itemIndex) => itemIndex !== index))}>
+                    <Icon name="close" />
+                  </button>
+                )}
+              </div>
+              <textarea className="field compact-textarea" aria-label={`${index + 1}화 요약`} placeholder="이 회차에서 일어나는 일" value={episode.beat} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, beat: event.target.value } : item))} disabled={readOnly} />
             </div>
-            <textarea className="field compact-textarea" aria-label={`${index + 1}화 요약`} placeholder="이 회차에서 일어나는 일" value={episode.beat} onChange={(event) => setEpisodeSeeds((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, beat: event.target.value } : item))} disabled={readOnly} />
-          </div>
-        ))}
-        {!readOnly && <button type="button" className="btn btn-sm" onClick={() => setEpisodeSeeds((items) => items.concat({ no: items.length + 1, title: "", beat: "" }))}><Icon name="plus" />회차 요약 추가</button>}
+          ))}
+          {!readOnly && <button type="button" className="btn btn-sm overview-add" onClick={() => setEpisodeSeeds((items) => items.concat({ no: items.length + 1, title: "", beat: "" }))}><Icon name="plus" />회차 요약 추가</button>}
+        </div>
       </details>
 
       <details className="form-section" open={Boolean(styleGuideText.trim())}>
@@ -1326,8 +1330,10 @@ function OverviewPanel({ project, setProject, busy, setBusy, flash, readOnly, on
           <h3>문체 가이드</h3>
           <Icon name="chevron-down" />
         </summary>
-        <textarea className="field compact-textarea" aria-label="작가 문체 가이드" value={styleGuideText} onChange={(event) => setStyleGuideText(event.target.value)} placeholder="줄마다 규칙 하나. 예: 대사는 짧게 끊는다." disabled={readOnly} />
-        <p className="dock-note">여기 적은 규칙은 모든 문장 다듬기에 함께 적용됩니다.</p>
+        <div className="form-section-body">
+          <textarea className="field compact-textarea" aria-label="작가 문체 가이드" value={styleGuideText} onChange={(event) => setStyleGuideText(event.target.value)} placeholder="줄마다 규칙 하나. 예: 대사는 짧게 끊는다." disabled={readOnly} />
+          <p className="dock-note">여기 적은 규칙은 모든 문장 다듬기에 함께 적용됩니다.</p>
+        </div>
       </details>
 
       {project.overviewSuggestion && project.overviewSuggestion.logline !== project.logline && (
@@ -1430,7 +1436,9 @@ export function SourcesDialog({
             <h3>파일로 자료 올리기</h3>
             <Icon name="chevron-down" />
           </summary>
-          <BatchImporter project={project} setProject={setProject} destination="sources" readOnly={readOnly} flash={flash} onCandidatesFound={onOpenInbox} embedded />
+          <div className="form-section-body">
+            <BatchImporter project={project} setProject={setProject} destination="sources" readOnly={readOnly} flash={flash} onCandidatesFound={onOpenInbox} embedded />
+          </div>
         </details>
       )}
       <section className="form-section">

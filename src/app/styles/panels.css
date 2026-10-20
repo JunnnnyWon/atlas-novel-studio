@@ -76,6 +76,15 @@ details.form-section > summary::-webkit-details-marker { display: none; }
 details.form-section > summary svg { color: var(--text-3); transition: transform var(--duration-fast) ease; }
 details.form-section[open] > summary svg { transform: rotate(180deg); }
 details.form-section:not([open]) { padding-block: var(--space-3); }
+/* Chrome does not lay out <details> content as grid, so the gap lives on a body wrapper. */
+details.form-section { display: block; }
+details.form-section > .form-section-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-top: var(--space-4);
+}
+.form-section-body > .btn { justify-self: start; }
 .form-actions { justify-content: flex-end; }
 .field-hint { color: var(--text-3); font-size: var(--text-xs); line-height: var(--leading-snug); }
 .field-sm { min-height: var(--control-h-sm); padding-block: 0; padding-left: var(--space-2); font-size: var(--text-sm); }
@@ -435,13 +444,21 @@ details.form-section:not([open]) { padding-block: var(--space-3); }
 .title-candidates { display: grid; gap: var(--space-2); }
 .overview-item {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
 }
-.overview-item-row { display: flex; align-items: center; gap: var(--space-2); }
+.overview-item-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.overview-item-row .field:not(.field-no) { flex: 1 1 0; min-width: 0; }
+.form-section-body > .overview-add {
+  justify-self: stretch;
+  min-height: var(--control-h);
+  border-style: dashed;
+  color: var(--text-2);
+}
+.form-section-body > .overview-add:hover:not(:disabled) { border-style: solid; color: var(--accent-text); }
 .overview-item-row .field { min-height: var(--control-h); }
 .overview-item-row .field-no { flex: none; width: 3.5rem; text-align: center; }
 .overview-item-row .icon-command { flex: none; }

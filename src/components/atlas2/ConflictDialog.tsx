@@ -83,9 +83,11 @@ export function ConflictDialog({
       </div>
       <details className="form-section">
         <summary className="form-section-head"><h3>직접 합치기</h3></summary>
-        <textarea id="conflict-merge" ref={mergeRef} className="field conflict-merge" defaultValue={conflict.localContent} aria-label="병합할 원고" />
-        <div className="btn-row form-actions">
-          <button type="button" className="btn" onClick={() => onMerged(mergeRef.current?.value || conflict.localContent)}>합친 내용으로 저장</button>
+        <div className="form-section-body">
+          <textarea id="conflict-merge" ref={mergeRef} className="field conflict-merge" defaultValue={conflict.localContent} aria-label="병합할 원고" />
+          <div className="btn-row form-actions">
+            <button type="button" className="btn" onClick={() => onMerged(mergeRef.current?.value || conflict.localContent)}>합친 내용으로 저장</button>
+          </div>
         </div>
       </details>
     </Dialog>
