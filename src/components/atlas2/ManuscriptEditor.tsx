@@ -1215,15 +1215,16 @@ export function ManuscriptEditor({
   // Top-level blocks that look like episode headings ("2화", "제3화 만남", "[4화]").
   // A chapter holding two or more is probably several episodes in one file.
   const episodeHeadingBlocks = useMemo(() => {
-    if (!editor || editor.isDestroyed) return { headings: 0, targets: [] as Array<{ index: number; label: string }> };
+    if (!editor || editor.isDestroyed) return { targets: [] as Array<{ index: number; label: string }> };
     const blocks: string[] = [];
     editor.state.doc.forEach((node) => { blocks.push(node.textContent); });
-    return { headings: blocks.filter((block) => parseEpisodeHeading(block)).length, targets: splitTargetIndexes(blocks) };
+    return { targets: splitTargetIndexes(blocks) };
     // `content` changes on every edit and drives the recount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, content]);
   const nextSplitHeading = episodeHeadingBlocks.targets[0] || null;
-  const showSplitNotice = !readOnly && Boolean(active) && episodeHeadingBlocks.headings >= 2
+  // Any heading that follows real body text starts another episode inside this chapter.
+  const showSplitNotice = !readOnly && Boolean(active) && episodeHeadingBlocks.targets.length >= 1
     && Boolean(nextSplitHeading) && splitNoticeDismissed !== activeId;
 
   const splitAtBlock = async (blockIndex: number) => {
@@ -1434,7 +1435,7 @@ export function ManuscriptEditor({
               {showSplitNotice && nextSplitHeading && (
                 <div className="inline-warning split-notice" role="status" data-testid="split-notice">
                   <span>
-                    이 회차 안에 회차 제목 줄이 {episodeHeadingBlocks.headings}개 있습니다. Atlas는 파일 하나를 회차 하나로 저장하니,
+                    이 회차 안에서 다른 회차가 시작되는 제목 줄이 {episodeHeadingBlocks.targets.length}개 있습니다. Atlas는 파일 하나를 회차 하나로 저장하니,
                     여러 화가 들어 있다면 나눠 주세요.
                   </span>
                   <div className="btn-row">

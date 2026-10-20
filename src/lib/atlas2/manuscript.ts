@@ -119,7 +119,9 @@ export function updateChapter(input: {
   }
 
   if (contentTouched && input.checkpoint === "ai-apply") appendManuscriptRevision(input.project, chapter, "after-ai-apply");
-  return { ok: true, chapter };
+  // Reordering replaces every chapter object; return the one that is now in the project.
+  const current = input.project.manuscripts.find((item) => item.id === chapter.id) || chapter;
+  return { ok: true, chapter: current };
 }
 
 /** Merge two adjacent live chapters into the earlier one, then soft-delete the later. */

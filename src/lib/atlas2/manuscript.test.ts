@@ -162,3 +162,12 @@ describe("splitChapterAt", () => {
     expect(project.manuscriptRevisions).toEqual([]);
   });
 });
+
+describe("updateChapter reorder", () => {
+  it("returns the chapter with its new order", () => {
+    const project = makeProject([chapter("a", 0), chapter("b", 1), chapter("c", 2)]);
+    const result = updateChapter({ project, chapterId: "c", baseVersion: 1, order: 0 });
+    expect(result.ok && result.chapter.order).toBe(0);
+    expect(project.manuscripts.map((item) => [item.id, item.order])).toEqual([["c", 0], ["a", 1], ["b", 2]]);
+  });
+});
