@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getProject, newId, saveProject } from "@/lib/atlas2/store";
+import { getProject, newId } from "@/lib/atlas2/store";
+import { updateProjectWithRetry } from "@/lib/atlas2/project-update";
 import { runContext } from "@/lib/atlas2/ai";
 import { answerSourceSnapshot, freshApprovedCanon } from "@/lib/atlas2/source-lifecycle";
 import { defaultAskScope, scopedProjectForAsk } from "@/lib/atlas2/ask-scope";
@@ -53,21 +54,28 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
   }
 
   if (body.feedbackAnswerId) {
-    const answer = project.answers.find((item) => item.id === body.feedbackAnswerId);
-    if (!answer) return NextResponse.json({ error: "답을 찾을 수 없습니다." }, { status: 404 });
-    if (body.feedback === "helpful" || body.feedback === "unhelpful") answer.feedback = body.feedback;
-    else delete answer.feedback;
-    await saveProject(project, auth.actor.userId);
-    return NextResponse.json({ answer });
+    let updated: ContextAnswer | undefined;
+    await updateProjectWithRetry(id, auth.actor.userId, (latest) => {
+      updated = latest.answers.find((item) => item.id === body.feedbackAnswerId);
+      if (!updated) return false;
+      if (body.feedback === "helpful" || body.feedback === "unhelpful") updated.feedback = body.feedback;
+      else delete updated.feedback;
+    });
+    if (!updated) return NextResponse.json({ error: "답을 찾을 수 없습니다." }, { status: 404 });
+    return NextResponse.json({ answer: updated });
   }
 
   if (body.pinAnswerId) {
-    const answer = project.answers.find((item) => item.id === body.pinAnswerId);
-    if (!answer) return NextResponse.json({ error: "답을 찾을 수 없습니다." }, { status: 404 });
-    answer.pinned = body.pinned !== false;
-    await saveProject(project, auth.actor.userId);
-    return NextResponse.json({ answer });
+    let updated: ContextAnswer | undefined;
+    await updateProjectWithRetry(id, auth.actor.userId, (latest) => {
+      updated = latest.answers.find((item) => item.id === body.pinAnswerId);
+      if (!updated) return false;
+      updated.pinned = body.pinned !== false;
+    });
+    if (!updated) return NextResponse.json({ error: "답을 찾을 수 없습니다." }, { status: 404 });
+    return NextResponse.json({ answer: updated });
   }
+
 
   const question = (body.question || "").trim();
   if (question.length < 2) return NextResponse.json({ error: "질문을 입력하세요." }, { status: 400 });
@@ -130,9 +138,11 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     fallback: run.fallback,
     retrievalMode: run.retrievalMode,
   };
-  project.answers.unshift(answer);
-  project.answers = project.answers.slice(0, 30);
-  await saveProject(project, auth.actor.userId);
+  // The model call takes seconds; save onto the latest project so an autosave
+  // or chapter edit made meanwhile does not drop this answer.
+  await updateProjectWithRetry(id, auth.actor.userId, (latest) => {
+    latest.answers = [answer, ...latest.answers.filter((item) => item.id !== answer.id)].slice(0, 30);
+  });
   return NextResponse.json({ answer });
 }
 

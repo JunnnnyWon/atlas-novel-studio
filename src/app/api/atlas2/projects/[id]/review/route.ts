@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getProject, newId, saveProject } from "@/lib/atlas2/store";
+import { getProject, newId } from "@/lib/atlas2/store";
+import { updateProjectWithRetry } from "@/lib/atlas2/project-update";
 import { runReview } from "@/lib/atlas2/ai";
 import type { DraftReview } from "@/lib/atlas2/types";
 import { guardAtlas2MutationOrigin, requireAtlas2Project } from "@/lib/atlas2/access";
@@ -37,9 +38,9 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     provider: run.provider,
     fallback: run.fallback,
   };
-  project.reviews.unshift(review);
-  project.reviews = project.reviews.slice(0, 20);
-  await saveProject(project, auth.actor.userId);
+  await updateProjectWithRetry(id, auth.actor.userId, (latest) => {
+    latest.reviews = [review, ...latest.reviews.filter((item) => item.id !== review.id)].slice(0, 20);
+  });
   return NextResponse.json({ review });
 }
 
