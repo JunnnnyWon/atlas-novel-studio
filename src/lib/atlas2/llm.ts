@@ -20,9 +20,7 @@ import {
 
 export {
   DEEPSEEK_FLASH_MODEL,
-  DEEPSEEK_PRO_MODEL,
   GEMINI_FLASH_MODEL,
-  GEMINI_PRO_MODEL,
   SOLAR_PRO_MODEL,
 } from "./models";
 

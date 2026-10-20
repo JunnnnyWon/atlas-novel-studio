@@ -75,7 +75,7 @@ export const ATLAS_QUALITY_REGRESSION_SET: QualityRegressionCase[] = [
   {
     id: "fallback-cost-budget",
     kind: "cost",
-    model: "deepseek-v4-flash",
+    model: "deepseek-flash",
     usage: {
       promptTokens: 500,
       completionTokens: 200

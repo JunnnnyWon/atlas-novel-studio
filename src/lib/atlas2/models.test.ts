@@ -6,7 +6,6 @@ import {
   expandRouteStep,
   firstAvailableChatCall,
   GEMINI_FLASH_MODEL,
-  GEMINI_PRO_MODEL,
   SOLAR_PRO_MODEL,
   STUDIO_TASK_CHAIN,
 } from "./models";
@@ -15,17 +14,17 @@ describe("studio chat routes", () => {
   it("pins first-choice models per writer action", () => {
     expect(advertisedStudioRoute("extract").primary.id).toBe(GEMINI_FLASH_MODEL);
     expect(advertisedStudioRoute("overview").primary.id).toBe(GEMINI_FLASH_MODEL);
-    expect(advertisedStudioRoute("review").primary.id).toBe(GEMINI_PRO_MODEL);
+    expect(advertisedStudioRoute("review").primary.id).toBe(GEMINI_FLASH_MODEL);
     expect(advertisedStudioRoute("context").primary.id).toBe(SOLAR_PRO_MODEL);
     expect(advertisedStudioRoute("genesis").primary.id).toBe(SOLAR_PRO_MODEL);
-    expect(advertisedStudioRoute("assist").primary.id).toBe("deepseek-v4-flash");
+    expect(advertisedStudioRoute("assist").primary.id).toBe("deepseek-flash");
   });
 
   it("skips models whose keys are missing", () => {
     const chosen = firstAvailableChatCall(STUDIO_TASK_CHAIN.extract.map(expandRouteStep), {
       DEEPSEEK_API_KEY: "ds",
     });
-    expect(chosen?.id).toBe("deepseek-v4-flash");
+    expect(chosen?.id).toBe("deepseek-flash");
     expect(firstAvailableChatCall(STUDIO_TASK_CHAIN.genesis.map(expandRouteStep), {
       UPSTAGE_API_KEY: "up",
     })?.id).toBe(SOLAR_PRO_MODEL);
@@ -33,7 +32,7 @@ describe("studio chat routes", () => {
 
   it("keeps agent genesis and review on the same first-choice models", () => {
     expect(AGENT_TASK_CHAIN.project_genesis[0]?.model).toBe(SOLAR_PRO_MODEL);
-    expect(AGENT_TASK_CHAIN.continuity_audit[0]?.model).toBe(GEMINI_PRO_MODEL);
+    expect(AGENT_TASK_CHAIN.continuity_audit[0]?.model).toBe(GEMINI_FLASH_MODEL);
     expect(AGENT_TASK_CHAIN.extraction[0]?.model).toBe(GEMINI_FLASH_MODEL);
   });
 });
@@ -63,7 +62,7 @@ describe("chat completion bodies", () => {
       thinking: "disabled",
     });
     expect(body).toMatchObject({
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       thinking: { type: "disabled" },
     });
     expect(body.reasoning_effort).toBeUndefined();

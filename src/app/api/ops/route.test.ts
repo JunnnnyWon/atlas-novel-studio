@@ -116,7 +116,7 @@ describe("ops API route", () => {
       event: {
         task: "continuity_review",
         provider: "deepseek",
-        model: "deepseek-v4-pro",
+        model: "deepseek-flash",
         usedFallback: true,
         estimatedCostUsd: 0.02,
         latencyMs: 2000,
@@ -191,9 +191,9 @@ describe("ops API route", () => {
         invoiceReady: true,
         lineItems: [
           {
-            id: "usage-deepseek-deepseek-v4-pro",
+            id: "usage-deepseek-deepseek-flash",
             provider: "deepseek",
-            model: "deepseek-v4-pro",
+            model: "deepseek-flash",
             quantity: 1,
             unit: "model_run",
             amountUsd: 0.02,
@@ -213,7 +213,7 @@ describe("ops API route", () => {
       providerLines: [
         {
           provider: "deepseek",
-          model: "deepseek-v4-pro",
+          model: "deepseek-flash",
           runCount: 1,
           totalCostUsd: 0.02,
           averageCostUsd: 0.02,

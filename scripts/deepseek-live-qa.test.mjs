@@ -29,7 +29,7 @@ describe("DeepSeek live QA script", () => {
     expect(JSON.stringify(redacted)).not.toContain("glm-secret");
   });
 
-  it("runs flash and reasoning probes against DeepSeek without falling back", async () => {
+  it("runs flash probes against DeepSeek without falling back", async () => {
     const calls = [];
     const fetcher = async (url, init = {}) => {
       calls.push({
@@ -67,13 +67,13 @@ describe("DeepSeek live QA script", () => {
       "export_package"
     ]);
     expect(report.checks.map((check) => check.evidence.model)).toEqual([
-      "deepseek-v4-pro",
-      "deepseek-v4-flash",
-      "deepseek-v4-flash",
-      "deepseek-v4-flash",
-      "deepseek-v4-flash",
-      "deepseek-v4-pro",
-      "deepseek-v4-pro"
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-flash"
     ]);
     expect(report.checks.every((check) => check.status === "pass")).toBe(true);
     expect(report.checks.every((check) => check.evidence.provider === "deepseek")).toBe(true);
@@ -82,21 +82,21 @@ describe("DeepSeek live QA script", () => {
     expect(calls.every((call) => call.url === "https://api.deepseek.com/chat/completions")).toBe(true);
     expect(calls.every((call) => call.auth === "Bearer deepseek-secret")).toBe(true);
     expect(calls[1].body).toMatchObject({
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       thinking: { type: "disabled" },
       response_format: { type: "json_object" }
     });
     expect(calls[1].body.reasoning_effort).toBeUndefined();
     expect(calls[2].body).toMatchObject({
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       thinking: { type: "disabled" }
     });
     expect(calls[2].body.reasoning_effort).toBeUndefined();
     expect(calls[0].body).toMatchObject({
-      model: "deepseek-v4-pro",
-      thinking: { type: "enabled" },
-      reasoning_effort: "high"
+      model: "deepseek-flash",
+      thinking: { type: "disabled" }
     });
+    expect(calls[0].body.reasoning_effort).toBeUndefined();
     expect(JSON.stringify(redactDeepSeekLiveQaReport(report))).not.toContain("deepseek-secret");
   });
 

@@ -35,7 +35,7 @@ describe("llm traces", () => {
       actorUserId: "user-1",
       task: "overview",
       provider: "deepseek",
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       outcome: "success",
       messages: [{ role: "user", content: "비가 내리는 항구에서 서윤은 지도를 펼쳤다." }],
       completion: '{"title":"항구"}',

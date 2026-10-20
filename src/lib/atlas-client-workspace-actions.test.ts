@@ -25,7 +25,7 @@ function agentResponse(output: unknown) {
         usedFallback: true,
         route: {
           task: "reader_signal",
-          primary: { provider: "deepseek", model: "deepseek-v4-flash" },
+          primary: { provider: "deepseek", model: "deepseek-flash" },
           fallback: { provider: "glm", model: "glm-5.2" }
         }
       },
@@ -75,7 +75,7 @@ describe("atlas client workspace actions", () => {
           warnings: [],
           modelRun: {
             provider: "deepseek",
-            model: "deepseek-v4-flash",
+            model: "deepseek-flash",
             usedFallback: false
           }
         }));

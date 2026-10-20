@@ -26,7 +26,7 @@ describe("atlas client agent API", () => {
             route: {
               task: "global_planning",
               primary: { provider: "glm", model: "glm-5.2" },
-              fallback: { provider: "deepseek", model: "deepseek-v4-pro" }
+              fallback: { provider: "deepseek", model: "deepseek-flash" }
             }
           },
           output: {
@@ -96,7 +96,7 @@ describe("atlas client agent API", () => {
               usedFallback: true,
               route: {
                 task: "export_package",
-                primary: { provider: "deepseek", model: "deepseek-v4-flash" },
+                primary: { provider: "deepseek", model: "deepseek-flash" },
                 fallback: { provider: "glm", model: "glm-5.2" }
               }
             },

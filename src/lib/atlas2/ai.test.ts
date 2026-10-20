@@ -49,7 +49,7 @@ describe("runExtract", () => {
     mocks.callLlm.mockResolvedValue({
       ok: true,
       content: JSON.stringify({ candidates: [] }),
-      model: "deepseek-v4-pro",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
     const { project, source } = fixture(
@@ -87,7 +87,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -112,7 +112,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -135,7 +135,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -159,7 +159,7 @@ describe("runExtract", () => {
           confidence: 0.82,
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -182,7 +182,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -220,7 +220,7 @@ describe("runExtract", () => {
             evidence: [source.spans.at(-1)?.id],
           }],
         }),
-        model: "deepseek-v4-pro",
+        model: "deepseek-flash",
         latencyMs: 1,
       });
 
@@ -251,7 +251,7 @@ describe("runExtract", () => {
           },
         ],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -273,7 +273,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -294,7 +294,7 @@ describe("runExtract", () => {
           evidence: [source.spans[0].id],
         }],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -324,7 +324,7 @@ describe("runExtract", () => {
           },
         ],
       }),
-      model: "deepseek-v4-flash",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -366,7 +366,7 @@ describe("runManuscriptOverview", () => {
         characters: [{ name: "엘로디", role: "통역관", note: "멸망의 징조를 읽는다." }],
         episodeSeeds: [{ no: 1, title: "비밀 회담", beat: "황태자의 회담에 불려 간다." }],
       }),
-      model: "deepseek-v4-pro",
+      model: "deepseek-flash",
       latencyMs: 1,
     });
 
@@ -401,7 +401,7 @@ describe("runReview", () => {
           suggestion: "누락된 띄어쓰기를 교정하세요.",
         }],
       }),
-      model: "gemini-3.1-pro-preview",
+      model: "gemini-3.8-flash",
       latencyMs: 1,
     });
 

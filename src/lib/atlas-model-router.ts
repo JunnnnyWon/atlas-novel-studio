@@ -147,13 +147,11 @@ export function estimateModelCostUsd(model: string, usage?: ModelRunResult["usag
   if (!usage) return 0;
   const pricing = model.includes("solar")
     ? { inputPerMillion: 0.3, outputPerMillion: 1.2 }
-    : model.includes("gemini-3.1-pro")
-      ? { inputPerMillion: 2, outputPerMillion: 12 }
-      : model.includes("gemini")
-        ? { inputPerMillion: 0.75, outputPerMillion: 3.75 }
-        : model.includes("flash")
-          ? { inputPerMillion: 0.14, outputPerMillion: 0.28 }
-          : { inputPerMillion: 0.435, outputPerMillion: 0.87 };
+    : model.includes("gemini")
+      ? { inputPerMillion: 0.75, outputPerMillion: 3.75 }
+      : model.includes("flash")
+        ? { inputPerMillion: 0.14, outputPerMillion: 0.28 }
+        : { inputPerMillion: 0.435, outputPerMillion: 0.87 };
 
   return Number((
     usage.promptTokens / 1_000_000 * pricing.inputPerMillion +
