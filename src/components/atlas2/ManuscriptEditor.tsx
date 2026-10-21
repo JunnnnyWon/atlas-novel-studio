@@ -37,6 +37,12 @@ import { initialTipTapDoc } from "@/lib/atlas2/manuscript-plain";
 import { parseEpisodeHeading, splitTargetIndexes } from "@/lib/atlas2/episode-headings";
 import { requestAsk } from "@/lib/atlas2/ask-request";
 import { mergeLoadedChapter, mergeProjectMetadata } from "@/lib/atlas2/project-view";
+import {
+  baselineFromChapter,
+  decideChapterSwitch,
+  isManuscriptDirty,
+  type EditorBaseline,
+} from "@/lib/atlas2/manuscript-switch";
 import { PENDING_INBOX_LABEL } from "@/lib/atlas2/studio-copy";
 import { fallbackNotice } from "./studio-shared";
 import { replaceAllPreservingMarks } from "@/lib/atlas2/manuscript-replace";
@@ -155,10 +161,6 @@ function selectionFromEditor(editor: Editor | null): EditorSelection | null {
   const start = editor.state.doc.textBetween(0, from, BLOCK_SEPARATOR).length;
   const text = editor.state.doc.textBetween(from, to, BLOCK_SEPARATOR);
   return { start, end: start + text.length, text, from, to };
-}
-
-function richContentEqual(a: ManuscriptRichContent | null | undefined, b: ManuscriptRichContent | null | undefined) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 function AlignIcon({ align }: { align: "left" | "center" | "right" }) {
@@ -638,6 +640,8 @@ export function ManuscriptEditor({
   const [version, setVersion] = useState(active?.version || 1);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "offline" | "conflict">("saved");
   const [savedAt, setSavedAt] = useState<number | null>(active?.updatedAt || null);
+  // Body actually loaded into the editor. Null until a real chapter body (not a list stub) arrives.
+  const [editorBaseline, setEditorBaseline] = useState<EditorBaseline | null>(() => baselineFromChapter(active));
   const [conflict, setConflict] = useState<ConflictSides | null>(null);
   const [selection, setSelection] = useState<EditorSelection | null>(null);
   const [assist, setAssist] = useState<ManuscriptAssistResult | null>(null);
@@ -669,6 +673,7 @@ export function ManuscriptEditor({
   const contentRichRef = useRef<ManuscriptRichContent | null>(contentRich);
   const versionRef = useRef(version);
   const activeIdRef = useRef(activeId);
+  const editorBaselineRef = useRef<EditorBaseline | null>(editorBaseline);
   const dirtyRef = useRef(false);
   const saveQueueRef = useRef<Promise<ManuscriptChapter | null>>(Promise.resolve(null));
   const flushDedupeRef = useRef(createManuscriptFlushDedupe());
@@ -749,6 +754,9 @@ export function ManuscriptEditor({
   }, [editor, syncEditorSnapshot]);
 
   const loadChapter = useCallback((chapter: ManuscriptChapter) => {
+    const baseline = baselineFromChapter(chapter);
+    editorBaselineRef.current = baseline;
+    setEditorBaseline(baseline);
     setActiveId(chapter.id);
     activeIdRef.current = chapter.id;
     setTitle(chapter.title);
@@ -769,6 +777,16 @@ export function ManuscriptEditor({
   }, [editor]);
 
   const patchSavedChapter = useCallback((chapterId: string, version: number, updatedAt: number) => {
+    if (editorBaselineRef.current?.chapterId === chapterId) {
+      const baseline = {
+        chapterId,
+        title: titleRef.current,
+        content: contentRef.current,
+        contentRich: contentRichRef.current,
+      };
+      editorBaselineRef.current = baseline;
+      setEditorBaseline(baseline);
+    }
     setProject({
       ...project,
       manuscripts: project.manuscripts.map((chapter) => (
@@ -871,11 +889,7 @@ export function ManuscriptEditor({
     return task;
   }, [project.id]);
 
-  const dirty = Boolean(active && (
-    title !== active.title
-    || content !== active.content
-    || !richContentEqual(contentRich, active.contentRich ?? null)
-  ));
+  const dirty = isManuscriptDirty({ active, baseline: editorBaseline, title, content, contentRich });
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
     if (conflict) return;
@@ -1012,17 +1026,24 @@ export function ManuscriptEditor({
     const next = chapterId
       ? project.manuscripts.find((chapter) => chapter.id === chapterId) || null
       : project.manuscripts[0] || null;
-    if (!next) {
-      if (activeIdRef.current) {
-        setActiveId("");
-        setTitle("");
-        setContent("");
-        setContentRich(null);
-      }
+    const decision = decideChapterSwitch({
+      next,
+      activeId: activeIdRef.current,
+      baseline: editorBaselineRef.current,
+      conflict: Boolean(conflict),
+    });
+    if (decision === "clear") {
+      editorBaselineRef.current = null;
+      setEditorBaseline(null);
+      setActiveId("");
+      setTitle("");
+      setContent("");
+      setContentRich(null);
       return;
     }
-    if (next.id === activeIdRef.current) return;
-    if (conflict) return;
+    // "wait": the episode list is a stub without its body. Keep the current
+    // chapter until the body arrives, so an empty editor is never saved over it.
+    if (decision !== "load" || !next) return;
     const apply = async () => {
       if (dirtyRef.current) await saveNow();
       loadChapter(next);
