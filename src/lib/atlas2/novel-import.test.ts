@@ -1,8 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { extractFile, suggestManuscriptTitles } from "./text";
-import { buildZip } from "./test-helpers/zip-fixture";
+import { buildHwpx, buildZip } from "./test-helpers/zip-fixture";
 import {
   docxXmlToText,
   extractHwpxText,
@@ -12,7 +10,6 @@ import {
   multiEpisodeNotice,
   parseEpisodeHeading,
   repairPdfNovelText,
-  resolvePdfToTextBin,
 } from "./novel-import";
 
 const SYSTEM_PDFTOTEXT = `#1화
@@ -38,7 +35,7 @@ const SYSTEM_PDFTOTEXT = `#1화
 니, 여전하구나.”
 `;
 
-const MAWANG_BODY = `200000000 / 홍길동
+const MULTI_EPISODE_BODY = `200000000 / 홍길동
 <탑에서 만난 마왕과 함께 돌아왔다.>
 
 1화
@@ -62,10 +59,6 @@ const MAWANG_BODY = `200000000 / 홍길동
 검은 안개다.
 `;
 
-const REAL_DIR = join(process.cwd(), "demo-assets/real-manuscripts");
-const REAL_HWPX = join(REAL_DIR, "탑에서 만난 마왕과 함께 돌아왔다 5화.hwpx");
-const SAMPLE_SYSTEM_PDF = join(REAL_DIR, "200000001_김작가_원고.pdf");
-const REAL_MAWANG_PDF = join(REAL_DIR, "탑에서 만난 마왕과 함께 돌아왔다 5화.pdf");
 
 describe("repairPdfNovelText", () => {
   it("rejoins phone-layout wraps and keeps SYSTEM / dialogue blocks", () => {
@@ -130,14 +123,14 @@ describe("multi-episode notice (one file is one chapter)", () => {
     expect(multiEpisodeNotice(`1화\n${"가".repeat(31_000)}`)).toContain("한 화 분량보다");
   });
 
-  it("finds the five headings in the 홍길동 sample", () => {
-    expect(multiEpisodeNotice(MAWANG_BODY)).toContain("5개");
+  it("finds the five headings in a multi-episode sample", () => {
+    expect(multiEpisodeNotice(MULTI_EPISODE_BODY)).toContain("5개");
   });
 });
 
 describe("suggestManuscriptTitles for web-novel files", () => {
   it("does not take 5화 from the filename when the body has 1화-5화", () => {
-    expect(suggestManuscriptTitles("탑에서 만난 마왕과 함께 돌아왔다 5화.pdf", MAWANG_BODY, "pdf")).toMatchObject({
+    expect(suggestManuscriptTitles("탑에서 만난 마왕과 함께 돌아왔다 5화.pdf", MULTI_EPISODE_BODY, "pdf")).toMatchObject({
       suggestedProjectTitle: "탑에서 만난 마왕과 함께 돌아왔다",
       suggestedChapterTitle: "1화",
       suggestionSource: "chapter-heading",
@@ -242,38 +235,19 @@ describe("docxXmlToText", () => {
   });
 });
 
-describe("real writer manuscripts", () => {
-  it.skipIf(!existsSync(REAL_HWPX))("extracts 홍길동 HWPX whole and flags its five episode headings", () => {
-    const extracted = extractHwpxText(readFileSync(REAL_HWPX));
+describe("whole-file manuscripts", () => {
+  it("extracts an HWPX whole and flags its five episode headings", () => {
+    const extracted = extractHwpxText(buildHwpx(MULTI_EPISODE_BODY));
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
     expect(findEpisodeHeadings(extracted.text).map((heading) => heading.label)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
     expect(multiEpisodeNotice(extracted.text)).toContain("5개");
     expect(extracted.text).toContain("<탑에서 만난 마왕과 함께 돌아왔다.>");
-    expect(extracted.text).toContain("도현");
     expect(extracted.text).toMatch(/검은 안개/);
     expect(suggestManuscriptTitles("탑에서 만난 마왕과 함께 돌아왔다 5화.hwpx", extracted.text, "hwpx")).toMatchObject({
       suggestedProjectTitle: "탑에서 만난 마왕과 함께 돌아왔다",
       suggestedChapterTitle: "1화",
     });
-  });
-
-  it.skipIf(!existsSync(SAMPLE_SYSTEM_PDF) || !resolvePdfToTextBin())("extracts 김작가 PDF when pdftotext is available", () => {
-    const extracted = extractFile("200000001_김작가_원고.pdf", readFileSync(SAMPLE_SYSTEM_PDF));
-    expect(extracted.ok).toBe(true);
-    if (!extracted.ok) return;
-    expect(extracted.kind).toBe("pdf");
-    expect(extracted.text).toContain("[SYSTEM] <루미나드 : 별빛 아카데미>");
-    expect(extracted.text).toContain("통과했습니다!");
-    expect(multiEpisodeNotice(extracted.text)).toBeNull();
-  });
-
-  it.skipIf(!existsSync(REAL_MAWANG_PDF) || !resolvePdfToTextBin())("extracts 홍길동 PDF whole and flags its five episode headings", () => {
-    const extracted = extractFile("탑에서 만난 마왕과 함께 돌아왔다 5화.pdf", readFileSync(REAL_MAWANG_PDF));
-    expect(extracted.ok).toBe(true);
-    if (!extracted.ok) return;
-    expect(findEpisodeHeadings(extracted.text).map((heading) => heading.label)).toEqual(["1화", "2화", "3화", "4화", "5화"]);
-    expect(extracted.text.length).toBeGreaterThan(5000);
   });
 });
 

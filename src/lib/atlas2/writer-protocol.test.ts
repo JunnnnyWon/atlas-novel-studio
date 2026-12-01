@@ -1,19 +1,40 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { approvedCanonFacts, groupCanonByTitle, searchBibleGroups } from "./bible-index";
 import { formatSourceCitation } from "./citation";
 import { extractFallback, inferGenre } from "./engine";
 import { buildContract, renderMarkdown } from "./export";
 import { buildSource, extractFile } from "./text";
-import { extractHwpxText, findEpisodeHeadings, multiEpisodeNotice, resolvePdfToTextBin } from "./novel-import";
+import { extractHwpxText, findEpisodeHeadings, multiEpisodeNotice, repairPdfNovelText } from "./novel-import";
 import { CANDIDATE_ACTION, candidateStatusLabel, PENDING_INBOX_LABEL } from "./studio-copy";
 import { studioHref } from "./studio-url";
+import { buildHwpx } from "./test-helpers/zip-fixture";
 import type { ManuscriptChapter, Project } from "./types";
 
-const REAL_DIR = join(process.cwd(), "demo-assets/real-manuscripts");
-const REAL_HWPX = join(REAL_DIR, "탑에서 만난 마왕과 함께 돌아왔다 5화.hwpx");
-const SAMPLE_SYSTEM_PDF = join(REAL_DIR, "200000001_김작가_원고.pdf");
+// 테스트용으로 새로 쓴 예문입니다. 실제 작가의 원고가 아닙니다.
+const FIVE_EPISODES = `200000000 / 홍길동
+<탑에서 만난 마왕과 함께 돌아왔다.>
+1화
+잿빛 안개가 탑을 휘감았다. 도현이 마왕과 마주 섰다.
+도현은 왕국의 마지막 기사였다. 도현은 등불을 높이 들었다.
+마왕은 한 발 물러났다. 마왕은 창으로 바닥을 짚었다.
+마왕은 낮게 웃었다. 도현은 물러서지 않았다.
+2화
+푸른 도포. 청운관 문하생의 차림이었다.
+3화
+도현은 등불부터 찾았다.
+4화
+유진이 이름을 불렀다.
+5화
+검은 안개다.
+`;
+
+const SYSTEM_PDFTOTEXT = `#1화
+[SYSTEM] <루미나드 : 별빛 아카
+데미>의 40번째 관문을 통과했습
+니다!
+꼬박 삼 년이 걸렸다. 길드의 헌터 중에서 이곳까지 온 사람은 없었다.
+[SYSTEM] 수료까지 남은 관문은 하나입니다!
+`;
 
 function chapter(partial: Pick<ManuscriptChapter, "id" | "title" | "order" | "content">): ManuscriptChapter {
   return { version: 1, createdAt: 1, updatedAt: 1, ...partial };
@@ -51,9 +72,9 @@ function projectFromChapters(title: string, chapters: { title: string; content: 
   };
 }
 
-describe("R0 writer protocol on real manuscripts", () => {
-  it.skipIf(!existsSync(REAL_HWPX))("홍길동 HWPX: import → continue → find 도현 → inbox → export", () => {
-    const extracted = extractHwpxText(readFileSync(REAL_HWPX));
+describe("R0 writer protocol", () => {
+  it("HWPX: import → continue → find 도현 → inbox → export", () => {
+    const extracted = extractHwpxText(buildHwpx(FIVE_EPISODES));
     expect(extracted.ok).toBe(true);
     if (!extracted.ok) return;
 
@@ -128,10 +149,8 @@ describe("R0 writer protocol on real manuscripts", () => {
     expect(markdown).toContain("제출 패키지");
   });
 
-  it.skipIf(!existsSync(SAMPLE_SYSTEM_PDF) || !resolvePdfToTextBin())("김작가 PDF: 1화 시스템 판타지가 열리고 루미나드를 찾는다", () => {
-    const extracted = extractFile("200000001_김작가_원고.pdf", readFileSync(SAMPLE_SYSTEM_PDF));
-    expect(extracted.ok).toBe(true);
-    if (!extracted.ok) return;
+  it("PDF text: 1화 시스템 판타지가 열리고 루미나드를 찾는다", () => {
+    const extracted = { text: repairPdfNovelText(SYSTEM_PDFTOTEXT) };
 
     expect(multiEpisodeNotice(extracted.text)).toBeNull();
     const chapters = [{ title: "1화", content: extracted.text.replace(/^#?1화\s*/, "") }];

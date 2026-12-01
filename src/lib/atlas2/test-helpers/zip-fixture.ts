@@ -55,3 +55,14 @@ export function buildZip(entries: FixtureEntry[], options: { omitCentral?: boole
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, directory, end]);
 }
+
+/** Wrap plain text in the smallest HWPX package the importer reads. One line becomes one paragraph. */
+export function buildHwpx(text: string): Buffer {
+  const escape = (line: string) => line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const body = text
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => `<hp:p><hp:run><hp:t>${escape(line)}</hp:t></hp:run></hp:p>`)
+    .join("");
+  return buildZip([{ name: "Contents/section0.xml", body: `<hs:sec>${body}</hs:sec>` }]);
+}
