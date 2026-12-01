@@ -11,7 +11,7 @@ This runbook deploys Atlas as a single-VM demo stack:
 
 The database, MinIO API, MinIO console, and Next.js port are not published to the VM network.
 
-When ports 80 and 443 are already owned by another reverse proxy, leave the `caddy` profile disabled, connect that proxy to the `atlas-proxy` Docker network, and route the Atlas hostname to `atlas-app:3000`. The checked-in `atlas-nginx-server.conf` is the host-specific example used by the current Oracle VM.
+When ports 80 and 443 are already owned by another reverse proxy, leave the `caddy` profile disabled, connect that proxy to the `atlas-proxy` Docker network, and route the Atlas hostname to `atlas-app:3000`. `atlas-nginx-server.conf` is a host-specific example; replace its hostnames with your own.
 
 For a new certificate, load `atlas-nginx-bootstrap.conf` first, issue the certificate with the `/var/www/certbot` webroot, then replace it with `atlas-nginx-server.conf` and reload Nginx.
 
@@ -135,7 +135,7 @@ npm run oracle:up
 
 Schedule a nightly backup with the VM user's crontab after the first manual backup and restore drill pass.
 
-The current Oracle VM uses `atlas-backup.service` and `atlas-backup.timer` instead. The timer runs daily at 03:15 Asia/Seoul with a small randomized delay.
+Alternatively, use `atlas-backup.service` and `atlas-backup.timer`. The timer runs daily at 03:15 Asia/Seoul with a small randomized delay.
 
 ## 7. Updating
 
